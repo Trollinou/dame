@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Contrat Saison & Adhérents Actifs Hors-Ligne (ROI / EEA)
+- **Repository & Cache Objet Versionné (`Repositories\MemberRepository`)** :
+  - Ajout de `get_active_member_ids_by_seasons()`, `get_active_members_groups_map()`, `is_member_active_in_seasons()` et `bump_active_members_cache_version()`.
+  - Requêtes SQL préparées (`$wpdb->prepare`) en `O(1)` sans requêtes N+1, projection RGPD stricte `{id, name, slug}` sans aucune donnée personnelle, et cache objet versionné dans le groupe `dame_members` (TTL `1800` s).
+- **Contrat Public Inter-Plugin (`Services\Offline_Season_Contract`, initialisé dans `Core\Plugin`)** :
+  - Exposition des 4 filtres WordPress publics (`dame_current_season_info`, `dame_active_member_ids`, `dame_active_members_with_groups`, `dame_is_member_active`) s'appuyant sur la fenêtre de chevauchement `07-01` → `09-30` de `Season_Service`, sans couplage de classes PHP côté `ROI`.
+  - Invalidation déterministe du cache sur mutations d'adhérents (`save_post_adherent` hors autosave/révision, `deleted_post`, `transition_post_status`), relations taxonomiques (`set_object_terms`, `deleted_term_relationships` sur `dame_saison_adhesion` et `dame_group`), termes de groupe (`edited_dame_group`, `delete_dame_group`) et option `dame_current_season_tag_id`.
+- **Tests Unitaires TDD (`tests/Unit/`)** :
+  - Ajout de `MemberRepositoryTest` et `OfflineSeasonContractTest` couvrant les scénarios T1 à T5 (14 tests, 66 assertions).
+
 ## [5.9.0] - 2026-11-22
 
 ### Synchronisation Saisonnière des Rôles PWA & Règle FFE au 30 Septembre
