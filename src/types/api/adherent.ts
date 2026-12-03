@@ -30,6 +30,7 @@ export interface AssociatedMember {
 	elo_rapide?: number | string;
 	elo_blitz?: number | string;
 	already_registered?: boolean;
+	is_active_season?: boolean;
 	has_pre_inscription?: boolean;
 	pre_inscription_id?: number | null;
 }
@@ -45,6 +46,7 @@ export interface MemberIdentity {
 	elo_blitz?: number | string;
 	associated_members?: AssociatedMember[];
 	already_registered?: boolean;
+	is_active_season?: boolean;
 	has_pre_inscription?: boolean;
 	pre_inscription_id?: number | null;
 }

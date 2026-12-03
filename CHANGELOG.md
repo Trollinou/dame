@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Alignement des Identités & Saison Active (`API\REST\Identities`, `src/types/api/adherent.ts`)
+- **Drapeau `is_active_season` & Dédoublonnage (`Identities.php`, `adherent.ts`)** :
+  - Ajout du champ booléen `is_active_season` sur `MemberIdentity` et `AssociatedMember` (calculé via `Season_Service::get_valid_membership_season_ids()`, en laissant `already_registered` dédié à la réinscription).
+  - Suppression de l'identité virtuelle `wp_virtual` pour les comptes privilégiés disposant déjà d'une fiche adhérent personnelle active, et suppression de `rep_*` pour les parents disposant de leur propre fiche adhérent (enfants et pré-inscriptions en attente rattachés en `associated_members`).
+  - Exposition dédupliquée des enfants liés par `_dame_legal_rep_1/2_email` en profils `member_{id}` sélectionnables (y compris sans email personnel), avec mise à jour de `README.md` et `docs/spec-dame-offline-season-contract.md`.
+
 ### Contrat Saison & Adhérents Actifs Hors-Ligne (ROI / EEA)
 - **Repository & Cache Objet Versionné (`Repositories\MemberRepository`)** :
   - Ajout de `get_active_member_ids_by_seasons()`, `get_active_members_groups_map()`, `is_member_active_in_seasons()` et `bump_active_members_cache_version()`.

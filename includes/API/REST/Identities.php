@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DAME\API\REST;
 
+use DAME\Services\Season_Service;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
@@ -209,25 +210,91 @@ class Identities {
 		$identities = array();
 		$seen_ids   = array(); // Pour éviter les doublons techniques.
 
-		// 2. CONSTRUCTION DES IDENTITÉS.
+		$valid_season_ids = Season_Service::get_valid_membership_season_ids();
+		if ( empty( $valid_season_ids ) ) {
+			$fallback_season = Season_Service::get_current_season_id();
+			if ( $fallback_season > 0 ) {
+				$valid_season_ids = array( $fallback_season );
+			}
+		}
+		$valid_season_ids = array_values(
+			array_unique(
+				array_filter(
+					array_map( 'intval', $valid_season_ids ),
+					static fn( int $id ): bool => $id > 0
+				)
+			)
+		);
 
-		// AJOUT DES PROFILS JOUEURS (Adhérents directs).
-		foreach ( $adherents_a as $adh ) {
-			$identities[] = $this->prepare_full_identity( $adh, 'member', array(), $pending_preinscriptions, $matched_pre_ids, $email );
-			$seen_ids[]   = 'member_' . $adh->ID;
+		// 2. CONSTRUCTION DES IDENTITÉS.
+		$own_adherent_post       = $this->resolve_own_adherent_post( $current_user, $adherents_a, $email, $valid_season_ids );
+		$has_own_adherent        = $own_adherent_post instanceof \WP_Post;
+		$has_active_own_adherent = $has_own_adherent && $this->is_adherent_active_season( (int) $own_adherent_post->ID, $valid_season_ids );
+
+		// AJOUT DU PROFIL PERSONNEL DE L'UTILISATEUR (avec enfants associés si responsable légal).
+		if ( $has_own_adherent ) {
+			$associated_children = array_values(
+				array_filter(
+					$adherents_b,
+					static fn( \WP_Post $child ): bool => (int) $child->ID !== (int) $own_adherent_post->ID
+				)
+			);
+			$own_identity        = $this->prepare_full_identity(
+				$own_adherent_post,
+				'member',
+				$associated_children,
+				$pending_preinscriptions,
+				$matched_pre_ids,
+				$email,
+				$valid_season_ids
+			);
+			$seen_ids[]          = 'member_' . $own_adherent_post->ID;
+
+			// Rattacher les pré-inscriptions d'enfants non encore convertis en fiches adhérents.
+			$unmatched_pres = $this->collect_unmatched_representative_preinscriptions( $pending_preinscriptions, $matched_pre_ids, $email );
+			if ( ! empty( $unmatched_pres ) ) {
+				$associated_members = (array) $own_identity['associated_members'];
+				foreach ( $unmatched_pres as $unmatched_pre ) {
+					$matched_pre_ids[]    = $unmatched_pre->ID;
+					$associated_members[] = $this->format_unmatched_preinscription_member( $unmatched_pre );
+				}
+				$own_identity['associated_members'] = $associated_members;
+			}
+
+			$identities[] = $own_identity;
 		}
 
-		// AJOUT DES PROFILS PARENTS (Responsables Légaux).
-		if ( ! empty( $adherents_b ) || ! empty( $pending_preinscriptions ) ) {
-			$reps = $this->extract_representative_identities( $adherents_b, $email, $pending_preinscriptions, $matched_pre_ids );
+		// AJOUT DES AUTRES PROFILS JOUEURS DIRECTS (Adhérents partageant _dame_email).
+		foreach ( $adherents_a as $adh ) {
+			$key = 'member_' . $adh->ID;
+			if ( in_array( $key, $seen_ids, true ) ) {
+				continue;
+			}
+			$identities[] = $this->prepare_full_identity( $adh, 'member', array(), $pending_preinscriptions, $matched_pre_ids, $email, $valid_season_ids );
+			$seen_ids[]   = $key;
+		}
+
+		// AJOUT DES PROFILS ENFANTS LIÉS VIA RESPONSABLE LÉGAL (pour sélection directe dans l'Apprentissage).
+		foreach ( $adherents_b as $adh ) {
+			$key = 'member_' . $adh->ID;
+			if ( in_array( $key, $seen_ids, true ) ) {
+				continue;
+			}
+			$identities[] = $this->prepare_full_identity( $adh, 'member', array(), $pending_preinscriptions, $matched_pre_ids, $email, $valid_season_ids );
+			$seen_ids[]   = $key;
+		}
+
+		// AJOUT DES PROFILS PARENTS (Responsables Légaux uniquement si non adhérent lui-même).
+		if ( ! $has_own_adherent && ( ! empty( $adherents_b ) || ! empty( $pending_preinscriptions ) ) ) {
+			$reps = $this->extract_representative_identities( $adherents_b, $email, $pending_preinscriptions, $matched_pre_ids, $valid_season_ids );
 			foreach ( $reps as $rep ) {
 				$identities[] = $rep;
 			}
 		}
 
-		// 3. CAS PARTICULIER : Identité Admin.
+		// 3. CAS PARTICULIER : Identité Admin (uniquement si pas d'adhésion personnelle active).
 		$allowed_roles = array( 'staff', 'entraineur', 'editor', 'administrator' );
-		if ( array_intersect( $allowed_roles, (array) $current_user->roles ) ) {
+		if ( ! $has_active_own_adherent && array_intersect( $allowed_roles, (array) $current_user->roles ) ) {
 			array_unshift(
 				$identities,
 				array(
@@ -242,6 +309,7 @@ class Identities {
 					'associated_members'  => array(),
 					'has_pre_inscription' => false,
 					'already_registered'  => true,
+					'is_active_season'    => false,
 				)
 			);
 		}
@@ -361,22 +429,24 @@ class Identities {
 	 * @param string     $email                   Email to check.
 	 * @param \WP_Post[] $pending_preinscriptions Cached pending pre-inscriptions.
 	 * @param int[]      $matched_pre_ids         Array of matched pre-inscription IDs passed by reference.
+	 * @param int[]      $valid_season_ids        Valid active season term IDs.
 	 * @return array<int, array<string, mixed>>
 	 */
-	private function extract_representative_identities( array $adherents, string $email, array $pending_preinscriptions = array(), array &$matched_pre_ids = array() ): array {
-		/* @var array<string, array{id: string, name: string, firstname: string, type: string, elo_standard: string, elo_rapide: string, elo_blitz: string, associated_members: array<int, array<string, mixed>>}> $reps */
-		$reps       = array();
-		$seen_names = array();
+	private function extract_representative_identities( array $adherents, string $email, array $pending_preinscriptions = array(), array &$matched_pre_ids = array(), array $valid_season_ids = array() ): array {
+		/* @var array<string, array{id: string, name: string, firstname: string, type: string, member_id: int, elo_standard: string, elo_rapide: string, elo_blitz: string, is_active_season: bool, associated_members: array<int, array<string, mixed>>}> $reps */
+		$reps             = array();
+		$seen_names       = array();
+		$normalized_email = strtolower( trim( $email ) );
 
 		foreach ( $adherents as $adh ) {
 			$rep_names_to_check = array();
 
 			// On vérifie RL1.
-			if ( get_post_meta( $adh->ID, '_dame_legal_rep_1_email', true ) === $email ) {
+			if ( strtolower( trim( (string) get_post_meta( $adh->ID, '_dame_legal_rep_1_email', true ) ) ) === $normalized_email ) {
 				$rep_names_to_check[] = trim( get_post_meta( $adh->ID, '_dame_legal_rep_1_first_name', true ) . ' ' . get_post_meta( $adh->ID, '_dame_legal_rep_1_last_name', true ) );
 			}
 			// On vérifie RL2.
-			if ( get_post_meta( $adh->ID, '_dame_legal_rep_2_email', true ) === $email ) {
+			if ( strtolower( trim( (string) get_post_meta( $adh->ID, '_dame_legal_rep_2_email', true ) ) ) === $normalized_email ) {
 				$rep_names_to_check[] = trim( get_post_meta( $adh->ID, '_dame_legal_rep_2_first_name', true ) . ' ' . get_post_meta( $adh->ID, '_dame_legal_rep_2_last_name', true ) );
 			}
 
@@ -391,9 +461,11 @@ class Identities {
 						'name'               => $rep_name,
 						'firstname'          => explode( ' ', $rep_name )[0],
 						'type'               => 'representative',
+						'member_id'          => 0,
 						'elo_standard'       => 'NC',
 						'elo_rapide'         => 'NC',
 						'elo_blitz'          => 'NC',
+						'is_active_season'   => false,
 						'associated_members' => array(), // On remplira après.
 					);
 					$seen_names[ $rep_name ] = $rep_name;
@@ -415,7 +487,8 @@ class Identities {
 					'elo_standard'        => ! empty( $elo_std ) ? $elo_std : 'NC',
 					'elo_rapide'          => ! empty( $elo_rap ) ? $elo_rap : 'NC',
 					'elo_blitz'           => ! empty( $elo_blz ) ? $elo_blz : 'NC',
-					'already_registered'  => has_term( (int) get_option( 'dame_current_season_tag_id' ), 'dame_saison_adhesion', $adh->ID ),
+					'already_registered'  => has_term( Season_Service::get_current_season_id(), 'dame_saison_adhesion', $adh->ID ),
+					'is_active_season'    => $this->is_adherent_active_season( $adh->ID, $valid_season_ids ),
 					'has_pre_inscription' => ( null !== $matched_pre ),
 					'pre_inscription_id'  => $matched_pre ? $matched_pre->ID : null,
 				);
@@ -425,18 +498,7 @@ class Identities {
 
 		// Check for any pending pre-inscriptions that didn't match existing adherents.
 		// (e.g. newly pre-inscribed children for this representative).
-		$unmatched_pres = array();
-		foreach ( $pending_preinscriptions as $pre ) {
-			if ( ! in_array( $pre->ID, $matched_pre_ids, true ) ) {
-				// Verify this pre-inscription has this email as a legal rep or submitter.
-				$rep1_email = (string) get_post_meta( $pre->ID, '_dame_legal_rep_1_email', true );
-				$rep2_email = (string) get_post_meta( $pre->ID, '_dame_legal_rep_2_email', true );
-				$sub_email  = (string) get_post_meta( $pre->ID, '_dame_submitted_by_email', true );
-				if ( $email === $rep1_email || $email === $rep2_email || $email === $sub_email ) {
-					$unmatched_pres[] = $pre;
-				}
-			}
-		}
+		$unmatched_pres = $this->collect_unmatched_representative_preinscriptions( $pending_preinscriptions, $matched_pre_ids, $email );
 
 		if ( ! empty( $unmatched_pres ) ) {
 			// If no representative profile exists yet, create one using the legal rep name from the pre-inscription.
@@ -452,9 +514,11 @@ class Identities {
 					'name'               => $rep_name,
 					'firstname'          => explode( ' ', $rep_name )[0],
 					'type'               => 'representative',
+					'member_id'          => 0,
 					'elo_standard'       => 'NC',
 					'elo_rapide'         => 'NC',
 					'elo_blitz'          => 'NC',
+					'is_active_season'   => false,
 					'associated_members' => array(),
 				);
 			}
@@ -463,19 +527,8 @@ class Identities {
 			$first_rep_key = (string) array_key_first( $reps );
 			foreach ( $unmatched_pres as $unmatched_pre ) {
 				$matched_pre_ids[]                            = $unmatched_pre->ID;
-				$child_fname                                  = (string) get_post_meta( $unmatched_pre->ID, '_dame_first_name', true );
 				$first_rep_members                            = (array) $reps[ $first_rep_key ]['associated_members'];
-				$first_rep_members[]                          = array(
-					'firstname'           => $child_fname,
-					'name'                => get_the_title( $unmatched_pre->ID ),
-					'member_id'           => 0,
-					'elo_standard'        => 'NC',
-					'elo_rapide'          => 'NC',
-					'elo_blitz'           => 'NC',
-					'already_registered'  => false,
-					'has_pre_inscription' => true,
-					'pre_inscription_id'  => $unmatched_pre->ID,
-				);
+				$first_rep_members[]                          = $this->format_unmatched_preinscription_member( $unmatched_pre );
 				$reps[ $first_rep_key ]['associated_members'] = $first_rep_members;
 			}
 		}
@@ -492,9 +545,10 @@ class Identities {
 	 * @param \WP_Post[] $pending_preinscriptions Cached pending pre-inscriptions.
 	 * @param int[]      $matched_pre_ids       Array of matched pre-inscription IDs passed by reference.
 	 * @param string     $user_email            Optional user email.
+	 * @param int[]      $valid_season_ids      Valid active season term IDs.
 	 * @return array<string, mixed>
 	 */
-	private function prepare_full_identity( \WP_Post $post, string $type, array $associated_adherents, array $pending_preinscriptions = array(), array &$matched_pre_ids = array(), string $user_email = '' ): array {
+	private function prepare_full_identity( \WP_Post $post, string $type, array $associated_adherents, array $pending_preinscriptions = array(), array &$matched_pre_ids = array(), string $user_email = '', array $valid_season_ids = array() ): array {
 		$post_id     = $post->ID;
 		$elo_std     = get_post_meta( $post_id, '_dame_elo_standard', true );
 		$elo_rap     = get_post_meta( $post_id, '_dame_elo_rapide', true );
@@ -513,8 +567,9 @@ class Identities {
 			'elo_standard'        => ! empty( $elo_std ) ? $elo_std : 'NC',
 			'elo_rapide'          => ! empty( $elo_rap ) ? $elo_rap : 'NC',
 			'elo_blitz'           => ! empty( $elo_blz ) ? $elo_blz : 'NC',
-			'associated_members'  => $this->prepare_associated_members( $associated_adherents, $pending_preinscriptions, $matched_pre_ids, $user_email ),
-			'already_registered'  => has_term( (int) get_option( 'dame_current_season_tag_id' ), 'dame_saison_adhesion', $post_id ),
+			'associated_members'  => $this->prepare_associated_members( $associated_adherents, $pending_preinscriptions, $matched_pre_ids, $user_email, $valid_season_ids ),
+			'already_registered'  => has_term( Season_Service::get_current_season_id(), 'dame_saison_adhesion', $post_id ),
+			'is_active_season'    => $this->is_adherent_active_season( $post_id, $valid_season_ids ),
 			'has_pre_inscription' => ( null !== $matched_pre ),
 			'pre_inscription_id'  => $matched_pre ? $matched_pre->ID : null,
 		);
@@ -527,9 +582,10 @@ class Identities {
 	 * @param \WP_Post[] $pending_preinscriptions Cached pending pre-inscriptions.
 	 * @param int[]      $matched_pre_ids         Array of matched pre-inscription IDs passed by reference.
 	 * @param string     $user_email              Optional user email.
+	 * @param int[]      $valid_season_ids        Valid active season term IDs.
 	 * @return array<int, array<string, mixed>>
 	 */
-	private function prepare_associated_members( array $adherents, array $pending_preinscriptions = array(), array &$matched_pre_ids = array(), string $user_email = '' ): array {
+	private function prepare_associated_members( array $adherents, array $pending_preinscriptions = array(), array &$matched_pre_ids = array(), string $user_email = '', array $valid_season_ids = array() ): array {
 		$list = array();
 		foreach ( $adherents as $adh ) {
 			$elo_std     = get_post_meta( $adh->ID, '_dame_elo_standard', true );
@@ -545,12 +601,172 @@ class Identities {
 				'elo_standard'        => ! empty( $elo_std ) ? $elo_std : 'NC',
 				'elo_rapide'          => ! empty( $elo_rap ) ? $elo_rap : 'NC',
 				'elo_blitz'           => ! empty( $elo_blz ) ? $elo_blz : 'NC',
-				'already_registered'  => has_term( (int) get_option( 'dame_current_season_tag_id' ), 'dame_saison_adhesion', $adh->ID ),
+				'already_registered'  => has_term( Season_Service::get_current_season_id(), 'dame_saison_adhesion', $adh->ID ),
+				'is_active_season'    => $this->is_adherent_active_season( $adh->ID, $valid_season_ids ),
 				'has_pre_inscription' => ( null !== $matched_pre ),
 				'pre_inscription_id'  => $matched_pre ? $matched_pre->ID : null,
 			);
 		}
 		return $list;
+	}
+
+	/**
+	 * Checks whether an adherent post is active for the current season or FFE overlap window.
+	 *
+	 * @param int   $post_id          Adherent post ID.
+	 * @param int[] $valid_season_ids Valid season term IDs.
+	 * @return bool
+	 */
+	private function is_adherent_active_season( int $post_id, array $valid_season_ids ): bool {
+		if ( $post_id <= 0 || empty( $valid_season_ids ) ) {
+			return false;
+		}
+		return has_term( $valid_season_ids, 'dame_saison_adhesion', $post_id );
+	}
+
+	/**
+	 * Collects pending pre-inscriptions not yet matched to an existing adherent for a representative email.
+	 *
+	 * @param \WP_Post[] $pending_preinscriptions Cached pending pre-inscriptions.
+	 * @param int[]      $matched_pre_ids         Already matched pre-inscription IDs.
+	 * @param string     $email                   User email.
+	 * @return \WP_Post[]
+	 */
+	private function collect_unmatched_representative_preinscriptions( array $pending_preinscriptions, array $matched_pre_ids, string $email ): array {
+		$normalized_email = strtolower( trim( $email ) );
+		$unmatched_pres   = array();
+
+		foreach ( $pending_preinscriptions as $pre ) {
+			if ( in_array( $pre->ID, $matched_pre_ids, true ) ) {
+				continue;
+			}
+			$rep1_email = strtolower( trim( (string) get_post_meta( $pre->ID, '_dame_legal_rep_1_email', true ) ) );
+			$rep2_email = strtolower( trim( (string) get_post_meta( $pre->ID, '_dame_legal_rep_2_email', true ) ) );
+			$sub_email  = strtolower( trim( (string) get_post_meta( $pre->ID, '_dame_submitted_by_email', true ) ) );
+			if ( $normalized_email === $rep1_email || $normalized_email === $rep2_email || $normalized_email === $sub_email ) {
+				$unmatched_pres[] = $pre;
+			}
+		}
+
+		return $unmatched_pres;
+	}
+
+	/**
+	 * Formats an unmatched pending pre-inscription as an associated member entry.
+	 *
+	 * @param \WP_Post $unmatched_pre Pre-inscription post.
+	 * @return array<string, mixed>
+	 */
+	private function format_unmatched_preinscription_member( \WP_Post $unmatched_pre ): array {
+		return array(
+			'firstname'           => (string) get_post_meta( $unmatched_pre->ID, '_dame_first_name', true ),
+			'name'                => get_the_title( $unmatched_pre->ID ),
+			'member_id'           => 0,
+			'elo_standard'        => 'NC',
+			'elo_rapide'          => 'NC',
+			'elo_blitz'           => 'NC',
+			'already_registered'  => false,
+			'is_active_season'    => false,
+			'has_pre_inscription' => true,
+			'pre_inscription_id'  => $unmatched_pre->ID,
+		);
+	}
+
+	/**
+	 * Resolves the WP user's own personal adherent post (excluding children sharing the same email).
+	 *
+	 * @param \WP_User   $user             Current WordPress user.
+	 * @param \WP_Post[] $adherents_a      Adherent posts matching _dame_email.
+	 * @param string     $email            User email.
+	 * @param int[]      $valid_season_ids Valid active season term IDs.
+	 * @return \WP_Post|null
+	 */
+	private function resolve_own_adherent_post( \WP_User $user, array $adherents_a, string $email, array $valid_season_ids ): ?\WP_Post {
+		if ( empty( $adherents_a ) ) {
+			return null;
+		}
+
+		$normalized_email     = strtolower( trim( $email ) );
+		$non_child_candidates = array();
+
+		foreach ( $adherents_a as $adh ) {
+			$rep1 = strtolower( trim( (string) get_post_meta( $adh->ID, '_dame_legal_rep_1_email', true ) ) );
+			$rep2 = strtolower( trim( (string) get_post_meta( $adh->ID, '_dame_legal_rep_2_email', true ) ) );
+			if ( $rep1 !== $normalized_email && $rep2 !== $normalized_email ) {
+				$non_child_candidates[] = $adh;
+			}
+		}
+
+		if ( empty( $non_child_candidates ) ) {
+			return null;
+		}
+
+		if ( 1 === count( $non_child_candidates ) ) {
+			return $non_child_candidates[0];
+		}
+
+		$user_names = array();
+		$full_name  = trim( (string) $user->first_name . ' ' . (string) $user->last_name );
+		if ( '' !== $full_name ) {
+			$user_names[] = $this->normalize_person_name( $full_name );
+			$user_names[] = $this->normalize_person_name( trim( (string) $user->last_name . ' ' . (string) $user->first_name ) );
+		}
+		if ( '' !== trim( (string) $user->display_name ) ) {
+			$user_names[] = $this->normalize_person_name( (string) $user->display_name );
+		}
+		$user_names = array_values( array_unique( array_filter( $user_names ) ) );
+
+		$matched = array();
+		if ( ! empty( $user_names ) ) {
+			foreach ( $non_child_candidates as $adh ) {
+				$first_name = (string) get_post_meta( $adh->ID, '_dame_first_name', true );
+				$last_name  = (string) get_post_meta( $adh->ID, '_dame_last_name', true );
+				$birth_name = (string) get_post_meta( $adh->ID, '_dame_birth_name', true );
+				$nom        = '' !== $last_name ? $last_name : $birth_name;
+
+				$adh_names = array();
+				$adh_full  = trim( $first_name . ' ' . $nom );
+				if ( '' !== $adh_full ) {
+					$adh_names[] = $this->normalize_person_name( $adh_full );
+				}
+				if ( '' !== trim( (string) $adh->post_title ) ) {
+					$adh_names[] = $this->normalize_person_name( (string) $adh->post_title );
+				}
+
+				if ( ! empty( array_intersect( $user_names, array_filter( $adh_names ) ) ) ) {
+					$matched[] = $adh;
+				}
+			}
+		}
+
+		$pool = ! empty( $matched ) ? $matched : $non_child_candidates;
+		if ( 1 === count( $pool ) ) {
+			return $pool[0];
+		}
+
+		$active_pool = array_values(
+			array_filter(
+				$pool,
+				fn( \WP_Post $p ): bool => $this->is_adherent_active_season( (int) $p->ID, $valid_season_ids )
+			)
+		);
+
+		if ( 1 === count( $active_pool ) ) {
+			return $active_pool[0];
+		}
+
+		return null;
+	}
+
+	/**
+	 * Normalizes a person's name (lowercase, accent-folded, single spaces) for comparison.
+	 *
+	 * @param string $name Raw name string.
+	 * @return string Normalized name.
+	 */
+	private function normalize_person_name( string $name ): string {
+		$clean = strtolower( remove_accents( trim( $name ) ) );
+		return (string) preg_replace( '/\s+/', ' ', $clean );
 	}
 
 	/**

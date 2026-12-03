@@ -105,6 +105,14 @@ $is_active = apply_filters( 'dame_is_member_active', null, $member_id, true );
   - Retourne `false` immédiatement si `$member_id <= 0`.
   - Retourne `true` si et seulement si `$member_id` appartient à la liste des adhérents actifs résolue pour `$include_overlap` (réutilise le résultat mis en cache de `get_active_member_ids_by_seasons()`).
 
+### 3.5. Alignement de l'endpoint REST `GET /dame/v1/my-identities` (`DAME\API\REST\Identities`)
+Pour garantir la cohérence stricte entre les profils sélectionnables dans `dame-pwa` et les profils actifs exposés en mode `EEA` :
+- **Drapeau `is_active_season: bool`** : ajouté sur chaque `MemberIdentity` et `AssociatedMember` (et typé dans `src/types/api/adherent.ts`), calculé via `Season_Service::get_valid_membership_season_ids()` (saison courante + fenêtre de chevauchement). Le champ `already_registered` reste dédié au flux de réinscription sur la saison cible.
+- **Dédoublonnage des profils personnels** :
+  - Un utilisateur disposant d'une fiche adhérent personnelle **active** ne reçoit plus l'identité virtuelle `wp_virtual` (`type: 'admin'`, `member_id: 0`, `is_active_season: false`) — celle-ci est réservée aux rôles privilégiés (`staff`, `entraineur`, `editor`, `administrator`) sans adhésion personnelle active.
+  - Un parent possédant sa propre fiche adhérent ne reçoit plus de profil `rep_*` : ses enfants et pré-inscriptions en attente sont rattachés à `associated_members` sur sa fiche `member_{id}`. Le profil `rep_*` n'est émis que pour les responsables légaux non adhérents (bénévolat / pré-inscriptions).
+- **Exposition directe des enfants** : chaque enfant lié via `_dame_legal_rep_1_email` ou `_dame_legal_rep_2_email` (même sans email personnel) est exposé comme identité `member_{child_id}` sélectionnable et dédupliquée.
+
 ---
 
 ## 4. Spécification d'Implémentation Recommandée dans `DAME`

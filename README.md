@@ -156,7 +156,7 @@ Permet à un membre du club de créer son compte utilisateur WordPress.
 Récupère les identités liées à l'email de l'utilisateur connecté.
 *   **URL :** `/wp-json/dame/v1/my-identities`
 *   **Méthode :** `GET`
-*   **Logique :** Si l'utilisateur est un adulte majeur unique lié à cet email, seul son profil de membre est renvoyé. Pour les familles, tous les profils (adhérents + représentants) sont listés.
+*   **Logique :** Renvoie chaque fiche `member_{id}` liée par `_dame_email` ou `_dame_legal_rep_1/2_email` (avec le drapeau `is_active_season`). Si l'utilisateur possède sa propre fiche adhérent active, son profil `wp_virtual` et son profil `rep_*` sont omis au profit de sa fiche `member_{id}` (qui porte ses enfants en `associated_members`). Les profils `rep_*` (parents non adhérents) et `wp_virtual` (rôles privilégiés sans adhésion active) ne sont émis que lorsque nécessaire.
 
 ### 7. Préinscriptions & Détails Adhérent
 *   **Soumission / Mise à jour :** `POST /wp-json/dame/v1/pre-inscription`
