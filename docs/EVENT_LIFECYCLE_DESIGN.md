@@ -57,7 +57,7 @@ public function get_canonical_url( int $event_id ): string
 // et get_post_status( $linked_page_id ) === 'publish' ; sinon get_permalink( $event_id ).
 ```
 
-Toutes les surfaces (carrousel bannière WP, carrousel PWA, menu WordPress, `Menu_PWA`, page « Stages et Tournois », brouillon de mailing) utilisent systématiquement cette URL canonique.
+Toutes les surfaces (calendrier `[dame_agenda]`, liste `[dame_liste_agenda]`, carrousel bannière WP, carrousel PWA, menu WordPress, `Menu_PWA`, page « Stages et Tournois », brouillon de mailing) utilisent systématiquement cette URL canonique afin que tout clic mène directement vers le point d'entrée unique de l'événement.
 
 ### 2.2 Gabarits / Profils d'Événement paramétrables
 
@@ -143,7 +143,7 @@ Toutes les métadonnées ci-dessous sont enregistrées via `register_post_meta()
 
 ### 3.3 Extension de la table `{$wpdb->prefix}dame_ha_campaigns`
 
-Aujourd'hui, `DAME\Repositories\TicketingRepository` stocke notamment `form_slug`, `form_type`, `title`, `linked_agenda_id`, `start_date`, `end_date`. Afin de supprimer tout besoin de copier-coller l'URL de la campagne HelloAsso, une migration dans `DAME\Core\Upgrader` ajoute 4 colonnes à `{$wpdb->prefix}dame_ha_campaigns` :
+Aujourd'hui, `DAME\Repositories\TicketingRepository` stocke notamment `form_slug`, `form_type`, `title`, `linked_agenda_id`, `start_date`, `end_date`. Afin de supprimer tout besoin de copier-coller l'URL de la campagne HelloAsso, une migration dans `DAME\Core\Upgrader` ajoute 4 colonnes à `{$wpdb->prefix}dame_ha_campaigns`, et les méthodes `get_or_create_campaign()` et `update_campaign()` de `TicketingRepository` étendent leur liste blanche de colonnes (avec stricte parité `$data` / `$format`) :
 
 | Colonne | Type SQL | Alimentation via API HelloAsso v5 (`Synchronizer::sync_campaigns()`) |
 | :--- | :--- | :--- |
@@ -200,8 +200,8 @@ Un widget intitulé **« Prochains événements majeurs à préparer »** consom
   - Tout événement dont la liste de tâches applicables est vide (aucune tâche configurée dans le profil ou toutes marquées `N/A`).
   - Tout événement **terminé (`today > end_date`) dont toutes les tâches applicables sont achevées** (`done` ou `not_applicable`) : il disparaît automatiquement du tableau de bord.
 - **Événements inclus** :
-  1. **À venir ou en cours** (`today <= end_date`) dès l'entrée dans l'horizon propre au gabarit (`today >= start_date - profile.preparation_horizon_days`, pouvant atteindre **270 jours / 9 mois** pour un Festival).
-  2. **Terminés avec tâches restantes** (`today > end_date`) tant qu'il reste au moins une tâche applicable non terminée (ex. Photos Piwigo ou Article bilan en attente).
+  1. **À venir ou en cours** (`post_status` dans `['publish', 'future']`, `today <= end_date`) dès l'entrée dans l'horizon propre au gabarit (`today >= start_date - profile.preparation_horizon_days`, pouvant atteindre **270 jours / 9 mois** pour un Festival) — les brouillons (`draft`) abandonnés sont exclus.
+  2. **Terminés avec tâches restantes** (`post_status === 'publish'`, `today > end_date`) tant qu'il reste au moins une tâche applicable non terminée (ex. Photos Piwigo ou Article bilan en attente).
 - **Affichage & tri** : liste triée par urgence (`overdue_count DESC`) puis par date de début croissante (`start_date ASC`), présentant l'état complet des tâches (fait / à faire / en retard) avec un lien direct vers l'édition de l'événement. Aucun e-mail automatique n'est envoyé.
 
 ### 4.4 Équivalent dans l'Accueil Administrateur de la PWA (`dame-pwa`)
@@ -210,7 +210,7 @@ La page d'accueil administrateur de la PWA intègre un widget pense-bête en **l
 
 #### Endpoint REST dédié (`GET /wp-json/dame/v1/events/preparation-dashboard`)
 
-- **Permission** : `current_user_can( 'edit_posts' )` — alignée à l'identique sur `/dame/v1/birthdays/today` et `/dame/v1/birthdays/upcoming` dans `DAME\API\REST\Data_Endpoints` (Staff, Entraîneurs, Admins).
+- **Permission** : `current_user_can( 'edit_posts' )` — alignée sur `/dame/v1/birthdays/today` et `/dame/v1/birthdays/upcoming` dans `DAME\API\REST\Data_Endpoints` et couvrant les 4 rôles d'encadrement définis dans `DAME\Core\Roles` (`administrator`, `editor`, `staff`, `entraineur`, `staff` héritant de `contributor` avec `edit_posts`). Le contrôle d'accès sera centralisé en cohérence avec `DAME\API\REST\Post_Meta::check_protected_routes_access()`.
 - **Source métier** : délègue directement à `PreparationDashboardService` afin d'appliquer exactement les mêmes règles d'inclusion, d'exclusion et de disparition que le widget WordPress (4.3).
 
 #### Contrat TypeScript (`src/types/api/event-preparation.ts`, ré-exporté par `src/types/index.ts`)
@@ -262,7 +262,7 @@ export interface EventPreparationDashboardResponse {
 
 Un champ REST conditionnel `preparation_summary` (de type `EventPreparationSummary | null`) est enregistré sur `dame_agenda` dans `DAME\API\REST\Post_Meta::register_custom_rest_fields()` :
 
-- **Sécurité & sobriété** : le champ n'est calculé et retourné que si `current_user_can( 'edit_posts' )` **et** `_dame_event_profile !== 'standard'`. Il retourne strictement `null` pour le grand public et pour les événements `standard`.
+- **Sécurité & sobriété** : le champ n'est calculé et retourné que si l'utilisateur authentifié possède la capacité `edit_posts` (ou appartient aux rôles autorisés `['administrator', 'editor', 'staff', 'entraineur']`) **et** `_dame_event_profile !== 'standard'`. Il retourne strictement `null` pour le grand public et pour les événements `standard`.
 - **Source partagée** : réutilise `ChecklistEvaluator` / `PreparationDashboardService` (avec cache `dame_agenda`) afin de partager exactement le même contrat `EventPreparationSummary` entre le widget Tableau de bord PWA (4.4), la Liste des événements et la Fiche Détail.
 
 #### 4.5.2 Uniformisation de la barre de filtres Admin PWA (`DataTableToolbar`) & Filtres Événements
@@ -277,11 +277,12 @@ Toutes les listes de l'administration `dame-pwa` (`EventsPage.vue`, `MembersPage
   3. **Bottom Sheet natif Ionic (`IonModal` avec `:breakpoints="[0, 0.6, 0.9]"` et `:initial-breakpoint="0.6"`)** : regroupe tous les filtres configurés (`select` existants et nouveau type `toggle` booléen), avec pied de tiroir fixe **« Réinitialiser »** et **« Appliquer »**.
 - **Sur desktop / tablette large (`>= 768px`)** : conservation de la barre horizontale en ligne existante (sélecteurs visibles directement + bouton texte « Exporter CSV »).
 
-##### Extension rétrocompatible de `DataTableFilterConfig` (`pwa/src/components/shared/DataTable/types.ts`)
+##### Extension rétrocompatible de `DataTableFilterConfig` (`dame-pwa/pwa/src/components/shared/DataTable/types.ts`)
 
 - `type?: 'select' | 'toggle'` (défaut `'select'`)
+- `options?: SelectFilterOption[]` (rendu optionnel lorsque `type === 'toggle'`)
 - `quickFilter?: boolean` (expose le contrôle en pilule rapide sur la ligne fine mobile)
-- `defaultValue?: string | number | boolean` (permet au badge `Filtres (N)` de ne compter que les critères modifiés par rapport à la vue initiale)
+- `defaultValue?: string | number | boolean` (élargissement du type existant `string | number` à `boolean`, permettant au badge `Filtres (N)` de ne compter que les critères modifiés par rapport à la vue initiale)
 
 ##### Couverture uniforme des 5 vues d'administration PWA
 
@@ -295,7 +296,8 @@ Toutes les listes de l'administration `dame-pwa` (`EventsPage.vue`, `MembersPage
 
 ##### Spécificités techniques pour `EventsPage.vue`
 
-- **Exploitation native de l'API REST existante** : `DAME\API\REST\Post_Meta::filter_agenda_query()` supporte déjà `after_date` et `before_date` (permettant de borner par saison et d'exclure les événements passés via `after_date = max(today, season_start)`), et la taxonomie `dame_agenda_category` expose déjà `rest_base => 'agenda-categories'`. Lorsque les événements de la saison sont déjà en cache local (store Pinia), le basculement entre *À venir / Tous / Passés*, *Catégorie* et *Suivis par gabarit* s'effectue instantanément en mémoire sans appel réseau.
+- **Architecture TanStack Table & Store Pinia** : `DataTableToolbar.vue` pilote les filtres via les colonnes TanStack Table (`props.table.getColumn(filter.id)`) sur la collection `adminEvents` chargée par `useAgendaStore()`. `EventsPage.vue` ajoute donc les colonnes masquées (`period`, `category`, `tracked`) avec leurs `filterFn` dédiées (sur le même modèle que la colonne `season` déjà masquée via `:column-visibility="{ season: false }"`).
+- **Chargement REST & filtrage local** : `DAME\API\REST\Post_Meta::filter_agenda_query()` supporte déjà `after_date` et `before_date` pour le chargement initial par saison, et la taxonomie `dame_agenda_category` expose déjà `rest_base => 'agenda-categories'`. Une fois la saison chargée dans le store Pinia, le basculement entre *À venir / Tous / Passés*, *Catégorie* et *Suivis par gabarit* s'exécute instantanément côté client via TanStack Table sans appel réseau.
 - **Mini-badge discret sur chaque ligne** : affiché **uniquement** lorsque `event.preparation_summary !== null` (`X/Y` en vert si `overdue_count === 0`, ou `⚠ N` en orange/rouge si des tâches sont en retard), laissant les événements `standard` totalement épurés.
 
 #### 4.5.3 Fiche Détail d'un événement sélectionné (Admin PWA)
@@ -416,11 +418,15 @@ Un événement est considéré comme **actif dans les menus de navigation** si e
 
 `DAME\API\REST\Data_Endpoints::get_pwa_menu()` conserve la lecture de `Menu_PWA` (items manuels de base : liens permanents, page hub « Stages et Tournois ») et y **fusionne automatiquement** les événements actifs éligibles sous l'item parent configuré (identifié dans les réglages DAME pour `Menu_PWA`) :
 
-- Chaque item injecté respecte la structure existante de `/pwa-menu` (`id`, `object_id`, `parent`, `title`, `menu_order`) enrichie de champs rétrocompatibles :
-  - `object_type`: `'page' | 'dame_agenda'` (selon que l'URL canonique pointe vers une Page WP liée ou une fiche `dame_agenda`)
-  - `url`: URL canonique
-  - `is_dynamic`: `true`
-- Déduplication par `object_id` : si un événement ou sa Page liée a exceptionnellement été ajouté à la main dans `Menu_PWA`, il n'est pas dupliqué.
+- **Rétrocompatibilité stricte via opt-in `?include_agenda_items=1`** :
+  - Sans ce paramètre (anciennes versions de `dame-pwa` encore en cache, qui supposent que tout `object_id` est une `page`), seuls les événements liés à une Page WordPress publiée (`object_type: 'page'`) sont injectés — évitant ainsi toute erreur `404` sur `/wp/v2/pages/:id`.
+  - Lorsque la nouvelle version de `dame-pwa` appelle `/dame/v1/pwa-menu?include_agenda_items=1`, les événements sans Page dédiée (`object_type: 'dame_agenda'`) sont également injectés et routés en interne vers `/agenda/:id` (route `AgendaDetail` existante dans `router/index.ts`).
+- **Structure des items injectés** : chaque item virtuel utilise un **`id` négatif** (`-100000 - $event_id`) pour éviter toute collision avec un `ID` de `wp_posts`, et expose :
+  - `id`, `object_id`, `parent`, `title`, `menu_order` (format existant) ;
+  - `object_type`: `'page' | 'dame_agenda'` ;
+  - `url`: URL canonique ;
+  - `is_dynamic`: `true`.
+- **Déduplication par `object_id`** : si un événement ou sa Page liée a exceptionnellement été ajouté à la main dans `Menu_PWA`, il n'est pas dupliqué.
 
 ### 6.4 Page Hub « Stages et Tournois » (`[dame_tournaments_hub]` / Bloc `dame/tournaments-hub`)
 
@@ -439,7 +445,7 @@ Remplace la mise à jour manuelle des liens sur la page « Stages et Tournois »
 
 ### 7.1 Synchronisation automatique des URLs (`Synchronizer`)
 
-Lors de l'exécution de `DAME\Services\HelloAsso\Synchronizer::sync_campaigns()`, les champs `url`, `widgetButtonUrl`, `widgetFullUrl` et `state` retournés par l'API HelloAsso v5 sont systématiquement persistés dans `{$wpdb->prefix}dame_ha_campaigns`.
+Lors de l'exécution de `DAME\Services\HelloAsso\Synchronizer::sync_campaigns()`, les champs `url`, `widgetButtonUrl`, `widgetFullUrl` et `state` retournés par l'API HelloAsso v5 sont systématiquement persistés dans `{$wpdb->prefix}dame_ha_campaigns` (via la liste blanche étendue de `TicketingRepository`). La méthode `sync_campaigns()` doit être complétée pour **paginer l'ensemble des formulaires** via `continuationToken` / boucle de pages (elle est actuellement limitée à `pageIndex = 1`, `pageSize = 50`).
 
 Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessible directement depuis la metabox `TicketingMetabox` de l'événement (en plus de la page Billetterie et du cron) pour lier une campagne nouvellement créée sans quitter la fiche.
 
@@ -447,7 +453,7 @@ Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessibl
 
 | Contexte | Mécanisme d'affichage | Comportement si événement passé (`today > end_date`) ou campagne non `Public` |
 | :--- | :--- | :--- |
-| **Fiche standard `dame_agenda`** | Injection automatique dans `CPT\Agenda::display_event_details()` (et via Block Binding `dame/agenda-data` clé `helloasso_button_html`) dès que `_dame_linked_ha_campaign_id > 0`.<br/>Si `shortcode_exists('helloasso')`, rendu exact via :<br/>`do_shortcode('[helloasso campaign="' . esc_url($public_url) . '" type="widget-bouton" height="70px"]')`.<br/>Sinon, fallback natif propre (bouton HTML vers `public_url`). | Masquage du widget bouton (ou bandeau discret *« Inscriptions clôturées »*). |
+| **Fiche standard `dame_agenda`** | Injection automatique dans `CPT\Agenda::display_event_details()` dès que `_dame_linked_ha_campaign_id > 0` (**garde anti-doublon** : ne pas injecter si `_dame_agenda_description` contient déjà un shortcode `[helloasso` via `has_shortcode()`).<br/>Si `shortcode_exists('helloasso')`, rendu exact via :<br/>`do_shortcode('[helloasso campaign="' . esc_url($public_url) . '" type="widget-bouton" height="70px"]')`.<br/>Sinon, fallback natif propre (bouton HTML vers `public_url`).<br/>En parallèle, la clé Block Binding existante `registration_url` de `dame/agenda-data` (`DAME\Blocks\Manager::get_agenda_binding_value()`) retourne `public_url` par repli si `_dame_registration_url` est vide, pour les blocs Bouton FSE natifs (hors template `single-dame_agenda` où `display_event_details()` injecte déjà le widget). | Masquage du widget bouton (ou bandeau discret *« Inscriptions clôturées »*). |
 | **Page WordPress dédiée (grands événements)** | Nouveau shortcode `[dame_event_registration]` (et bloc Gutenberg associé) avec attributs `mode="widget|button"` (défaut `widget`) et `event_id="auto"`.<br/>En mode `auto`, le shortcode recherche l'événement `dame_agenda` dont `_dame_linked_landing_page_id === get_the_ID()` et injecte dynamiquement le widget complet ou le bouton HelloAsso correspondant à la campagne liée. | Affiche un message propre *« Les inscriptions pour cet événement sont closes »* sans exposer un formulaire expiré. |
 | **PWA Mobile & Hub Tournois** | Champs `helloasso_url` et `registration_open` fournis par l'API REST. | Bouton CTA masqué ou désactivé avec mention « Clôturé ». |
 
@@ -461,9 +467,10 @@ Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessibl
    - Dans `BenevolatMetabox` (et la checklist), si `_dame_linked_benevolat_id === 0`, un bouton **« Créer l'appel à bénévoles »** déclenche une action admin sécurisée (`admin_post_dame_create_event_benevolat`, vérification nonce + `current_user_can('edit_posts')`).
    - L'action crée un brouillon CPT `benevolat` avec :
      - Titre pré-rempli : `Appel à bénévoles — <Titre de l'événement>`
-     - Dates pré-remplies depuis `_dame_start_date` / `_dame_end_date` dans la structure `_dame_benevolat_data` (sans gabarit de créneaux imposé)
+     - Dates pré-remplies depuis `_dame_start_date` / `_dame_end_date` dans la structure `_dame_benevolat_data` (tableau de groupes `{ date: 'YYYY-MM-DD', time_slots: [] }`, sans gabarit de créneaux imposé)
      - Liaison bidirectionnelle immédiate : `_dame_linked_benevolat_id` sur `dame_agenda` et `_dame_linked_agenda_id` sur `benevolat`
-   - Redirection directe vers l'écran d'édition du `benevolat` pour définir les créneaux horaires (buvette, crêpes, installation...) et publier (ce qui déclenchera `BenevolatArticleSync::sync()`).
+   - La création initiale de ce brouillon inhibe temporairement `BenevolatArticleSync` (afin de ne pas générer un article `post` brouillon vide avant la saisie des créneaux) ; `BenevolatArticleSync::sync()` s'exécute ensuite normalement lors de l'enregistrement/publication par l'utilisateur.
+   - Redirection directe vers l'écran d'édition du `benevolat` pour définir les créneaux horaires (buvette, crêpes, installation...) et publier.
 2. **Masquage automatique post-événement** :
    - Dans `CPT\Agenda::display_event_details()`, dans `DAME\Blocks\Manager::get_agenda_binding_value()` (`has_benevolat`, `benevolat_url`) et dans les endpoints REST PWA, l'encadré d'appel à bénévoles est **automatiquement masqué dès J+1** (`today > end_date`).
 
@@ -474,7 +481,7 @@ Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessibl
    - **Objet** : `<Titre de l'événement> — <Date formatée>`
    - **Corps HTML** : bannière (si renseignée, insérée en image centrée cliquable), bloc dates/horaires/lieu, résumé de l'événement, bouton d'action vers `EventResolver::get_canonical_url()`, et lien/bouton d'inscription HelloAsso si une campagne publique est liée.
 3. Enregistrement de `{ message_id, created_at, sent_at: null }` dans `_dame_promo_message_ids` de l'événement.
-4. Redirection vers `admin.php?page=dame-mailing&message_id=<ID>` (comportement déjà supporté par `DAME\Admin\Pages\Mailing::render()`), où l'utilisateur choisit manuellement ses destinataires (clubs par départements, adhérents, etc.) avant d'envoyer.
+4. Redirection vers l'éditeur WordPress du brouillon (`post.php?post=<ID>&action=edit`) pour relecture/personnalisation avant publication. Une fois le `dame_message` publié, il apparaît automatiquement dans `admin.php?page=dame-mailing` (`DAME\Admin\Pages\Mailing\FormRenderer` n'affichant que les messages publiés) où l'utilisateur choisit manuellement ses destinataires (clubs par départements, adhérents, etc.) avant d'envoyer.
 5. **Suivi automatique d'envoi** : lorsque `DAME\Admin\Pages\Mailing\Processor::process()` envoie un `dame_message` référencé (via un meta inverse `_dame_linked_agenda_id` sur le message), il met à jour `sent_at` dans `_dame_promo_message_ids` sur l'événement. L'étape *Promotion Mailing* passe alors automatiquement à `✓ Fait` (tout en autorisant de générer d'autres messages pour des vagues de relance).
 
 ### 8.3 Intégration Piwigo (`eg-media`) & Création de l'Article Bilan en 1 clic
@@ -519,38 +526,36 @@ Lorsque l'événement approche de sa fin ou est terminé, le bouton **« Créer 
 
 | Domaine | Exigences & Mesures d'architecture |
 | :--- | :--- |
-| **PHP 8.4 & Typage** | Tous les nouveaux services, DTO et contrôleurs utilisent `declare(strict_types=1);`, des DTO `readonly` (ex. `EventChecklistStatusDTO`, `FeaturedEventDTO`), des Enums typés pour les statuts d'étape (`Done`, `Warning`, `Upcoming`, `NotApplicable`), et des types nullables explicites (`?Type $param = null`). |
+| **PHP 8.4 & Typage** | Tous les nouveaux services, DTO et contrôleurs utilisent `declare(strict_types=1);`, des DTO `readonly` (ex. `EventChecklistStatusDTO`, `FeaturedEventDTO`), des Enums typés pour les statuts d'étape (`Done`, `Overdue`, `Upcoming`, `NotApplicable`, alignés avec le contrat TypeScript), et des types nullables explicites (`?Type $param = null`). |
 | **Options & Autoload** | La configuration des gabarits (`dame_event_profiles`) et le mapping des menus dynamiques (`dame_event_menu_settings`) sont enregistrés avec `'autoload' => false`. |
 | **Object Cache (`wp_cache_*`)** | Les requêtes de `FeaturedEventService` et du calculateur de menus dynamiques interrogent le groupe `dame_agenda` avant toute requête SQL/`WP_Query` et sont purgées atomiquement sur `save_post_dame_agenda`, `save_post_page`, `save_post_benevolat`, `save_post` (si `_dame_linked_agenda_id` présent) et `deleted_post`. |
-| **API REST (WP 7.1)** | Les nouveaux endpoints (`/dame/v1/featured-events`, `/dame/v1/events/preparation-dashboard` et l'extension de `/dame/v1/pwa-menu`) déclarent `args` avec `type`, `sanitize_callback` et `validate_callback`. Le champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, les routes admin et `/dame/v1/events/preparation-dashboard` sont strictement protégés par `current_user_can('edit_posts')`. |
+| **API REST (WP 7.1)** | Les nouveaux endpoints (`/dame/v1/featured-events`, `/dame/v1/events/preparation-dashboard` et l'extension de `/dame/v1/pwa-menu`) déclarent `args` avec `type`, `sanitize_callback` et `validate_callback`. Le champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, les routes admin et `/dame/v1/events/preparation-dashboard` sont strictement protégés selon la matrice de rôles `['administrator', 'editor', 'staff', 'entraineur']` / `edit_posts`. |
 | **Actions Admin & Sécurité** | Chaque action en 1 clic (`create_event_benevolat`, `create_event_promo`, `create_event_recap`) vérifie un nonce dédié (`check_admin_referer`), la capability utilisateur requise et valide les IDs via `absint()`. Toutes les sorties sont échappées (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`). |
 | **Assets & Interactivity API** | Le carrousel `[dame_featured_events]` / bloc `dame/featured-events` est compilé en Script Module ESM dans `assets/js/modules/featured-events.js` (externalisant `@wordpress/interactivity`), enregistré via `wp_register_script_module()`, et chargé **uniquement** lorsqu'au moins une bannière est rendue. |
 | **Safari / WebKit & Web Vitals** | Aucun `backdrop-filter: blur(...)` (notamment sur le Bottom Sheet de filtres PWA, qui utilise `overscroll-behavior: contain` sans `overflow: hidden` sur `body`) ; `content-visibility: auto; contain-intrinsic-size: ...;` appliqué sur les grilles de cartes du hub `[dame_tournaments_hub]`. |
-| **PWA Mobile (`src/types/api/`)** | Les contrats `DameFeaturedEventItem` (`src/types/api/featured-events.ts`), `EventPreparationSummary` (`src/types/api/event-preparation.ts`) et les champs étendus du menu PWA vivent dans `src/types/api/` (ré-exportés par `src/types/index.ts`) sans aucune dépendance WordPress ni DOM. |
+| **Frontière multi-dépôts (`dame` / `dame-pwa`)** | Dépôt **`dame`** : les contrats `DameFeaturedEventItem` (`src/types/api/featured-events.ts`), `EventPreparationSummary` (`src/types/api/event-preparation.ts`) et les champs étendus du menu PWA vivent dans `src/types/api/` (ré-exportés par `src/types/index.ts`) sans aucune dépendance WordPress ni DOM.<br/>Dépôt **`dame-pwa`** : les vues et composants Ionic/Vue résident dans `dame-pwa/pwa/src/` (`DataTableToolbar.vue`, `EventsPage.vue`, `FeaturedEventsBanner`, widget Tableau de bord). |
+| **Gouvernance `AGENTS.md` & Versioning** | L'ajout des 3 nouveaux shortcodes/blocs (`dame_featured_events`, `dame_tournaments_hub`, `dame_event_registration`) implique la mise à jour du périmètre d'exhaustivité des shortcodes dans `dame/AGENTS.md` (passage de 6 à 9) et l'intégration des nouveaux `block.json` dans `scripts/version-sync.cjs`. |
 
 ---
 
 ## 10. Plan de Mise en Œuvre Incrémental (Lots)
 
-Pour sécuriser le déploiement sans régression sur l'existant, l'implémentation est découpée en 4 lots autonomes :
+Pour sécuriser le déploiement sans régression sur l'existant, l'implémentation est découpée en 4 lots autonomes (avec étiquetage du dépôt concerné : **`[dame]`** vs **`[dame-pwa]`**) :
 
-1. **Lot 1 — Socle Données, Gabarits, Page Vitrine Hybride & HelloAsso Automatique**
+1. **Lot 1 — Socle Données, Gabarits, Page Vitrine Hybride & HelloAsso Automatique `[dame]`**
    - Création de l'option `dame_event_profiles` + interface d'administration des gabarits dans les Réglages DAME.
-   - Enregistrement des nouvelles Post Meta sur `dame_agenda` et mise à jour du schéma `dame_ha_campaigns` via `Upgrader` + `Synchronizer`.
-   - Service `EventResolver`, sélecteur Page WP liée, injection automatique du bouton HelloAsso dans `CPT\Agenda::display_event_details()`, création de `[dame_event_registration]`, et masquage automatique de l'appel à bénévoles à J+1.
+   - Enregistrement des nouvelles Post Meta sur `dame_agenda`, mise à jour du schéma `dame_ha_campaigns` (`Upgrader`) + pagination complète de `Synchronizer::sync_campaigns()` + extension de la liste blanche `TicketingRepository`.
+   - Service `EventResolver` appliqué à toutes les surfaces (y compris `[dame_agenda]` et `[dame_liste_agenda]`), sélecteur Page WP liée, injection automatique du bouton HelloAsso dans `CPT\Agenda::display_event_details()` (avec garde `has_shortcode()`), branchement de `registration_url` dans `Blocks\Manager`, création de `[dame_event_registration]`, et masquage automatique de l'appel à bénévoles à J+1.
 
-2. **Lot 2 — Mise en Avant Automatique (WP + PWA) & Menus Dynamiques**
-   - Développement de `FeaturedEventService` avec cache `dame_agenda`.
-   - Shortcode `[dame_featured_events]` + bloc `dame/featured-events` (carrousel Interactivity API responsive).
-   - Endpoint REST `GET /dame/v1/featured-events`, contrat TypeScript `src/types/api/featured-events.ts`, et intégration du composant carrousel tout en haut de l'accueil PWA.
-   - Injection dynamique dans le menu WordPress (`wp_nav_menu_objects`), extension de `/dame/v1/pwa-menu`, et création du hub `[dame_tournaments_hub]` / bloc `dame/tournaments-hub`.
+2. **Lot 2 — Mise en Avant Automatique & Menus Dynamiques `[dame]` + `[dame-pwa]`**
+   - **`[dame]`** : `FeaturedEventService` avec cache `dame_agenda`, shortcode `[dame_featured_events]` + bloc `dame/featured-events`, endpoint REST `GET /dame/v1/featured-events`, contrat TypeScript `src/types/api/featured-events.ts`, injection dynamique dans le menu WordPress (`wp_nav_menu_objects`), extension de `/dame/v1/pwa-menu` (IDs négatifs + opt-in `?include_agenda_items=1`), hub `[dame_tournaments_hub]` / bloc `dame/tournaments-hub`.
+   - **`[dame-pwa]`** : composant carrousel `FeaturedEventsBanner` tout en haut de `PublicHomePage.vue`, appel `/dame/v1/pwa-menu?include_agenda_items=1` et routage des items `dame_agenda` vers `/agenda/:id`.
 
-3. **Lot 3 — Checklist Anti-Oubli, Actions 1-Clic & Tableaux de Bord (WP + PWA Admin)**
-   - Calculateur de checklist (`ChecklistEvaluator`), metabox « Cycle de vie & Checklist » avec toggles `N/A`, colonne « Préparation » dans `ListTables\Agenda`.
-   - Actions 1 clic : création de l'appel à bénévoles et génération du brouillon de promo Mailing (avec suivi d'envoi dans `Mailing\Processor`).
-   - Service partagé `PreparationDashboardService`, widget Tableau de bord WordPress « Prochains événements majeurs à préparer », endpoint REST `GET /dame/v1/events/preparation-dashboard` (`edit_posts`), champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, contrat TypeScript `src/types/api/event-preparation.ts`, widget pense-bête sous « Anniversaires à venir » dans l'accueil PWA Admin, refonte responsive transverse de `DataTableToolbar.vue` (uniformisation sur `EventsPage`, `MembersPage`, `ContactsPage`, `HelloAssoPage` et `MessagesPage` : barre mobile `[Recherche | Filtres (N) | ⬇ CSV]` + ligne fine rapide/puces actives + Bottom Sheet `IonModal`), filtres Événements (À venir par défaut, Catégorie, Suivis par gabarit), mini-badge en liste et bloc lecture seule « Avancement de la préparation » sur la fiche événement PWA (sans lien `wp-admin`).
+3. **Lot 3 — Checklist Anti-Oubli, Actions 1-Clic & Tableaux de Bord `[dame]` + `[dame-pwa]`**
+   - **`[dame]`** : calculateur de checklist (`ChecklistEvaluator`), metabox « Cycle de vie & Checklist » avec toggles `N/A`, colonne « Préparation » dans `ListTables\Agenda`, actions 1 clic (appel bénévoles sans synchro article prématurée, brouillon promo Mailing avec redirection vers l'éditeur puis suivi dans `Mailing\Processor`), service `PreparationDashboardService`, widget Tableau de bord WordPress, endpoint REST `GET /dame/v1/events/preparation-dashboard`, champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, contrat TypeScript `src/types/api/event-preparation.ts`.
+   - **`[dame-pwa]`** : widget pense-bête sous « Anniversaires à venir » dans `views/admin/HomePage.vue`, refonte responsive transverse de `DataTableToolbar.vue` (uniformisation sur `EventsPage`, `MembersPage`, `ContactsPage`, `HelloAssoPage` et `MessagesPage` : barre mobile `[Recherche | Filtres (N) | ⬇ CSV]` + ligne fine rapide/puces actives + Bottom Sheet `IonModal`), filtres Événements (colonnes masquées `period` « À venir » par défaut, `category`, `tracked`), mini-badge en liste et bloc lecture seule « Avancement de la préparation » sur `AdminAgendaDetailPage.vue` (sans lien `wp-admin`).
 
-4. **Lot 4 — Après-Événement : Intégration `eg-media` (Piwigo) & Article Bilan**
+4. **Lot 4 — Après-Événement : Intégration `eg-media` (Piwigo) & Article Bilan `[dame]`**
    - Metabox sélecteur d'album Piwigo (couplage faible avec `EG_MEDIA\Services\Piwigo`).
    - Rendu automatique de la visionneuse `eg-media/viewer` sur la fiche `dame_agenda`.
    - Action 1 clic « Créer l'article bilan » générant le brouillon WordPress pré-rempli avec le bloc `eg-media/viewer` et la liaison bidirectionnelle avec l'événement.
