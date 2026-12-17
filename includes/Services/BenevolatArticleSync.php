@@ -22,6 +22,23 @@ class BenevolatArticleSync {
 	private static bool $is_syncing = false;
 
 	/**
+	 * Executes a callback while temporarily suspending automatic article synchronization.
+	 *
+	 * @param callable $callback Callback to execute.
+	 * @return mixed Callback return value.
+	 */
+	public static function run_suspended( callable $callback ): mixed {
+		$previous         = self::$is_syncing;
+		self::$is_syncing = true;
+
+		try {
+			return $callback();
+		} finally {
+			self::$is_syncing = $previous;
+		}
+	}
+
+	/**
 	 * Synchronize a benevolat CPT with a linked standard WordPress article.
 	 *
 	 * @param int      $benevolat_id The ID of the benevolat post.

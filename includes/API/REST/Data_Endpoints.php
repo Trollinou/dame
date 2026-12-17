@@ -14,6 +14,7 @@ use WP_REST_Response;
 use WP_REST_Server;
 use DAME\Services\Agenda\DynamicMenuService;
 use DAME\Services\Agenda\FeaturedEventService;
+use DAME\Services\Agenda\PreparationDashboardService;
 use DAME\Services\Data_Provider;
 use DAME\Services\Season_Service;
 
@@ -130,6 +131,18 @@ class Data_Endpoints {
 
 		register_rest_route(
 			$this->namespace,
+			'/events/preparation-dashboard',
+			array(
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( $this, 'get_events_preparation_dashboard' ),
+					'permission_callback' => array( $this, 'get_preparation_permissions_check' ),
+				),
+			)
+		);
+
+		register_rest_route(
+			$this->namespace,
 			'/pwa-menu',
 			array(
 				array(
@@ -169,6 +182,36 @@ class Data_Endpoints {
 	public function get_permissions_check(): bool {
 		// Only users who can edit posts (Staff, Coaches, Admins) can access this data.
 		return current_user_can( 'edit_posts' );
+	}
+
+	/**
+	 * Permission callback for event preparation dashboard endpoints.
+	 *
+	 * @return bool
+	 */
+	public function get_preparation_permissions_check(): bool {
+		if ( ! is_user_logged_in() ) {
+			return false;
+		}
+
+		if ( current_user_can( 'edit_posts' ) ) {
+			return true;
+		}
+
+		$allowed_roles = array( 'administrator', 'editor', 'staff', 'entraineur' );
+		$user          = wp_get_current_user();
+
+		return ! empty( array_intersect( $allowed_roles, (array) $user->roles ) );
+	}
+
+	/**
+	 * Retrieves promoted events requiring preparation or post-event follow-up.
+	 *
+	 * @return WP_REST_Response
+	 */
+	public function get_events_preparation_dashboard(): WP_REST_Response {
+		$service = new PreparationDashboardService();
+		return rest_ensure_response( $service->get_dashboard_payload() );
 	}
 
 	/**

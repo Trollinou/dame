@@ -209,6 +209,32 @@ class Processor {
 		update_post_meta( $message_id, '_dame_contact_method', $contact_method );
 		update_post_meta( $message_id, '_dame_ha_method', $ha_method );
 
+		$linked_agenda_id = (int) get_post_meta( $message_id, '_dame_linked_agenda_id', true );
+		if ( $linked_agenda_id > 0 ) {
+			$promos = get_post_meta( $linked_agenda_id, '_dame_promo_message_ids', true );
+			$promos = is_array( $promos ) ? $promos : array();
+			$found  = false;
+
+			foreach ( $promos as &$promo_entry ) {
+				if ( is_array( $promo_entry ) && (int) ( $promo_entry['message_id'] ?? 0 ) === $message_id ) {
+					$promo_entry['sent_at'] = $sent_at_now;
+					$found                  = true;
+				}
+			}
+			unset( $promo_entry );
+
+			if ( ! $found ) {
+				$promos[] = array(
+					'message_id' => $message_id,
+					'created_at' => $sent_at_now,
+					'sent_at'    => $sent_at_now,
+				);
+			}
+
+			update_post_meta( $linked_agenda_id, '_dame_promo_message_ids', $promos );
+			( new \DAME\Services\Agenda\PreparationDashboardService() )->invalidate_cache();
+		}
+
 		$meta = $target['meta'];
 		if ( 'group' === $adherent_method ) {
 			update_post_meta( $message_id, '_dame_recipient_seasons', $meta['seasons'] );

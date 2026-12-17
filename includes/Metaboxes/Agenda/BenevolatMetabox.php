@@ -56,17 +56,30 @@ class BenevolatMetabox {
 		<div class="dame-agenda-benevolat-wrapper">
 			<p>
 				<label for="dame_linked_benevolat_id"><strong><?php esc_html_e( 'Appel à bénévoles lié :', 'dame' ); ?></strong></label><br>
-				<select name="dame_linked_benevolat_id" id="dame_linked_benevolat_id" style="width: 100%; max-width: 450px; margin-top: 5px;">
-					<option value="0"><?php esc_html_e( '-- Aucun appel à bénévoles associé --', 'dame' ); ?></option>
-					<?php foreach ( $benevolat_posts as $b_post ) : ?>
+				<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 5px;">
+					<select name="dame_linked_benevolat_id" id="dame_linked_benevolat_id" style="width: 100%; max-width: 450px;">
+						<option value="0"><?php esc_html_e( '-- Aucun appel à bénévoles associé --', 'dame' ); ?></option>
+						<?php foreach ( $benevolat_posts as $b_post ) : ?>
+							<?php
+							$status_label = 'draft' === $b_post->post_status ? ' [' . __( 'Brouillon', 'dame' ) . ']' : '';
+							?>
+							<option value="<?php echo esc_attr( (string) $b_post->ID ); ?>" <?php selected( (int) $b_post->ID, $linked_benevolat_id ); ?>>
+								<?php echo esc_html( (string) $b_post->post_title . $status_label ); ?>
+							</option>
+						<?php endforeach; ?>
+					</select>
+					<?php if ( 0 === $linked_benevolat_id && $post->ID > 0 && 'auto-draft' !== $post->post_status ) : ?>
 						<?php
-						$status_label = 'draft' === $b_post->post_status ? ' [' . __( 'Brouillon', 'dame' ) . ']' : '';
+						$create_b_url = wp_nonce_url(
+							admin_url( 'admin-post.php?action=dame_create_event_benevolat&event_id=' . $post->ID ),
+							'dame_create_event_benevolat_' . $post->ID
+						);
 						?>
-						<option value="<?php echo esc_attr( (string) $b_post->ID ); ?>" <?php selected( (int) $b_post->ID, $linked_benevolat_id ); ?>>
-							<?php echo esc_html( (string) $b_post->post_title . $status_label ); ?>
-						</option>
-					<?php endforeach; ?>
-				</select>
+						<a href="<?php echo esc_url( $create_b_url ); ?>" class="button button-secondary">
+							<?php esc_html_e( 'Créer l\'appel à bénévoles', 'dame' ); ?>
+						</a>
+					<?php endif; ?>
+				</span>
 			</p>
 
 			<?php if ( $linked_benevolat_id > 0 ) : ?>

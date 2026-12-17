@@ -402,6 +402,32 @@ class Post_Meta {
 			)
 		);
 
+		// Résumé de préparation du cycle de vie (restreint aux encadrants authentifiés).
+		register_rest_field(
+			'dame_agenda',
+			'preparation_summary',
+			array(
+				'get_callback' => static function ( array $post_arr ): ?array {
+					if ( ! is_user_logged_in() ) {
+						return null;
+					}
+
+					$allowed_roles = array( 'administrator', 'editor', 'staff', 'entraineur' );
+					$user          = wp_get_current_user();
+					if ( ! current_user_can( 'edit_posts' ) && empty( array_intersect( $allowed_roles, (array) $user->roles ) ) ) {
+						return null;
+					}
+
+					$summary = ( new \DAME\Services\Agenda\ChecklistEvaluator() )->evaluate_event( (int) $post_arr['id'] );
+					return null !== $summary ? $summary->to_array() : null;
+				},
+				'schema'       => array(
+					'description' => __( 'Avancement de préparation de l\'événement (usage administration).', 'dame' ),
+					'type'        => array( 'object', 'null' ),
+				),
+			)
+		);
+
 		// Rapport d'envoi et d'ouverture pour les Messages.
 		register_rest_field(
 			'dame_message',

@@ -104,6 +104,14 @@ class Manager {
 		remove_meta_box( 'postcustom', 'dame_agenda', 'normal' );
 
 		add_meta_box(
+			'dame_agenda_checklist_metabox',
+			__( 'Cycle de vie & Checklist', 'dame' ),
+			array( $this, 'render_checklist' ),
+			'dame_agenda',
+			'normal',
+			'high'
+		);
+		add_meta_box(
 			'dame_agenda_lifecycle_metabox',
 			__( 'Cycle de vie, Page vitrine & Médias', 'dame' ),
 			array( $this, 'render_lifecycle' ),
@@ -159,6 +167,15 @@ class Manager {
 			'normal',
 			'default'
 		);
+	}
+
+	/**
+	 * Renders the lifecycle checklist metabox.
+	 *
+	 * @param WP_Post $post The post object.
+	 */
+	public function render_checklist( WP_Post $post ): void {
+		( new ChecklistMetabox() )->render( $post );
 	}
 
 	/**

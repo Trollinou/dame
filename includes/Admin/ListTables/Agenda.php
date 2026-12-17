@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace DAME\Admin\ListTables;
 
+use DAME\Enums\EventChecklistStepStatus;
+use DAME\Services\Agenda\ChecklistEvaluator;
 use WP_Query;
 
 /**
@@ -37,13 +39,14 @@ class Agenda {
 	 */
 	public function set_columns( $columns ) {
 		$new_columns = array(
-			'cb'              => $columns['cb'],
-			'title'           => __( 'Titre', 'dame' ),
-			'dame_start_date' => __( 'Date de début', 'dame' ),
-			'dame_end_date'   => __( 'Date de fin', 'dame' ),
-			'dame_location'   => __( 'Lieu', 'dame' ),
-			'dame_category'   => __( 'Catégorie', 'dame' ),
-			'dame_actions'    => __( 'Actions', 'dame' ),
+			'cb'               => $columns['cb'],
+			'title'            => __( 'Titre', 'dame' ),
+			'dame_start_date'  => __( 'Date de début', 'dame' ),
+			'dame_end_date'    => __( 'Date de fin', 'dame' ),
+			'dame_location'    => __( 'Lieu', 'dame' ),
+			'dame_category'    => __( 'Catégorie', 'dame' ),
+			'dame_preparation' => __( 'Préparation', 'dame' ),
+			'dame_actions'     => __( 'Actions', 'dame' ),
 		);
 		return $new_columns;
 	}
@@ -114,6 +117,33 @@ class Agenda {
 					echo implode( ' ', $category_links );
 				} else {
 					echo '—';
+				}
+				break;
+			case 'dame_preparation':
+				$summary = ( new ChecklistEvaluator() )->evaluate_event( (int) $post_id );
+				if ( null === $summary ) {
+					echo '<span style="color: #8c8f94;">—</span>';
+					break;
+				}
+				$overdue_labels = array();
+				foreach ( $summary->tasks as $task ) {
+					if ( EventChecklistStepStatus::OVERDUE === $task->status ) {
+						$overdue_labels[] = $task->label;
+					}
+				}
+				$ratio_text = sprintf( '%d/%d', $summary->completed_count, $summary->total_applicable_count );
+				if ( ! empty( $overdue_labels ) ) {
+					$tooltip = __( 'En retard : ', 'dame' ) . implode( ', ', $overdue_labels );
+					printf(
+						'<span title="%1$s" style="display: inline-block; padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #fcf0f1; color: #d63638;">⚠ %2$s</span>',
+						esc_attr( $tooltip ),
+						esc_html( $ratio_text )
+					);
+				} else {
+					printf(
+						'<span style="display: inline-block; padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #edfaef; color: #00a32a;">✓ %s</span>',
+						esc_html( $ratio_text )
+					);
 				}
 				break;
 			case 'dame_actions':

@@ -24,6 +24,8 @@ use DAME\Admin\Pages\ImportFFE;
 use DAME\Admin\Columns\Message as MessageColumns;
 use DAME\Admin\Actions\Message as MessageActions;
 use DAME\Admin\Actions\Adherent as AdherentActions;
+use DAME\Admin\Actions\EventLifecycleActions;
+use DAME\Admin\Dashboard\EventPreparationWidget;
 use DAME\Metaboxes\Message\TestSend;
 use DAME\Metaboxes\Contact\Details as ContactDetails;
 use DAME\Metaboxes\Adherent\Manager as AdherentMetaboxManager;
@@ -42,6 +44,7 @@ use DAME\Services\Birthday;
 use DAME\Services\Newsletter as NewsletterService;
 use DAME\Services\Agenda\DynamicMenuService;
 use DAME\Services\Agenda\FeaturedEventService;
+use DAME\Services\Agenda\PreparationDashboardService;
 use DAME\Services\Membership_Role_Sync;
 use DAME\Services\Offline_Season_Contract;
 use DAME\Shortcodes\RegistrationForm;
@@ -188,6 +191,9 @@ class Plugin {
 		$dynamic_menu_service = new DynamicMenuService();
 		$dynamic_menu_service->init();
 
+		$preparation_dashboard_service = new PreparationDashboardService();
+		$preparation_dashboard_service->init();
+
 		$cron_manager = new Cron();
 		$cron_manager->init();
 
@@ -320,6 +326,12 @@ class Plugin {
 
 			$agenda_actions = new AgendaActions();
 			$agenda_actions->init();
+
+			$event_lifecycle_actions = new EventLifecycleActions();
+			$event_lifecycle_actions->init();
+
+			$event_preparation_widget = new EventPreparationWidget();
+			$event_preparation_widget->init();
 
 			// Initialisation des pages et actions de sauvegardes/exports manuels.
 			$backup_service = new Backup();

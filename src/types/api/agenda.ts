@@ -3,6 +3,7 @@
  */
 
 import type { CompetitionTypeValue, CompetitionLevelValue } from '../enums';
+import type { EventPreparationSummary } from './event-preparation';
 
 export interface AgendaEventCategory {
 	id: number;
@@ -76,5 +77,6 @@ export interface AgendaEvent {
 	categories_data?: AgendaEventCategory[];
 	dame_agenda_category?: number[];
 	linked_benevolat?: LinkedBenevolatSummary | null;
+	preparation_summary?: EventPreparationSummary | null;
 	meta: AgendaEventMeta;
 }
