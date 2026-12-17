@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Alignement des Identités & Saison Active (`API\REST\Identities`, `src/types/api/adherent.ts`)
+- **Drapeau `is_active_season` & Dédoublonnage (`Identities.php`, `adherent.ts`)** :
+  - Ajout du champ booléen `is_active_season` sur `MemberIdentity` et `AssociatedMember` (calculé via `Season_Service::get_valid_membership_season_ids()`, en laissant `already_registered` dédié à la réinscription).
+  - Suppression de l'identité virtuelle `wp_virtual` pour les comptes privilégiés disposant déjà d'une fiche adhérent personnelle active, et suppression de `rep_*` pour les parents disposant de leur propre fiche adhérent (enfants et pré-inscriptions en attente rattachés en `associated_members`).
+  - Exposition dédupliquée des enfants liés par `_dame_legal_rep_1/2_email` en profils `member_{id}` sélectionnables (y compris sans email personnel), avec mise à jour de `README.md` et `docs/spec-dame-offline-season-contract.md`.
+
+### Contrat Saison & Adhérents Actifs Hors-Ligne (ROI / EEA)
+- **Repository & Cache Objet Versionné (`Repositories\MemberRepository`)** :
+  - Ajout de `get_active_member_ids_by_seasons()`, `get_active_members_groups_map()`, `is_member_active_in_seasons()` et `bump_active_members_cache_version()`.
+  - Requêtes SQL préparées (`$wpdb->prepare`) en `O(1)` sans requêtes N+1, projection RGPD stricte `{id, name, slug}` sans aucune donnée personnelle, et cache objet versionné dans le groupe `dame_members` (TTL `1800` s).
+- **Contrat Public Inter-Plugin (`Services\Offline_Season_Contract`, initialisé dans `Core\Plugin`)** :
+  - Exposition des 4 filtres WordPress publics (`dame_current_season_info`, `dame_active_member_ids`, `dame_active_members_with_groups`, `dame_is_member_active`) s'appuyant sur la fenêtre de chevauchement `07-01` → `09-30` de `Season_Service`, sans couplage de classes PHP côté `ROI`.
+  - Invalidation déterministe du cache sur mutations d'adhérents (`save_post_adherent` hors autosave/révision, `deleted_post`, `transition_post_status`), relations taxonomiques (`set_object_terms`, `deleted_term_relationships` sur `dame_saison_adhesion` et `dame_group`), termes de groupe (`edited_dame_group`, `delete_dame_group`) et option `dame_current_season_tag_id`.
+- **Tests Unitaires TDD (`tests/Unit/`)** :
+  - Ajout de `MemberRepositoryTest` et `OfflineSeasonContractTest` couvrant les scénarios T1 à T5 (14 tests, 66 assertions).
+
 ## [5.9.0] - 2026-11-22
 
 ### Synchronisation Saisonnière des Rôles PWA & Règle FFE au 30 Septembre

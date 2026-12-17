@@ -41,6 +41,7 @@ use DAME\Services\Backup;
 use DAME\Services\Birthday;
 use DAME\Services\Newsletter as NewsletterService;
 use DAME\Services\Membership_Role_Sync;
+use DAME\Services\Offline_Season_Contract;
 use DAME\Shortcodes\RegistrationForm;
 use DAME\Shortcodes\Agenda as AgendaShortcode;
 use DAME\Shortcodes\Benevolat as BenevolatShortcode;
@@ -172,6 +173,9 @@ class Plugin {
 
 		$membership_role_sync = new Membership_Role_Sync();
 		$membership_role_sync->init();
+
+		$offline_season_contract = new Offline_Season_Contract();
+		$offline_season_contract->init();
 
 		$cron_manager = new Cron();
 		$cron_manager->init();
