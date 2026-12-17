@@ -1,7 +1,7 @@
 # Document de Conception — Orchestration du Cycle de Vie des Événements, Mise en Avant Automatique, HelloAsso, Bénévoles & Piwigo
 
 > **Statut** : Document de conception validé (spécification fonctionnelle et technique)  
-> **Périmètre** : Plugin WordPress **DAME** (`dame`), **PWA Mobile**, et intégration faible avec **EG Media Manager** (`eg-media`)  
+> **Périmètre** : **3 dépôts coordonnés** — Plugin WordPress **DAME** (`dame`), **PWA Mobile** (`dame-pwa`), et **EG Media Manager** (`eg-media`)  
 > **Stack cible** : WordPress 7.1+, PHP 8.4 (`declare(strict_types=1);`), TypeScript strict, Interactivity API ESM
 
 ---
@@ -486,27 +486,36 @@ Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessibl
 
 ### 8.3 Intégration Piwigo (`eg-media`) & Création de l'Article Bilan en 1 clic
 
-#### Couplage faible avec le plugin `eg-media`
+#### Couplage faible via façade publique & hooks (`[eg-media]`)
 
-DAME vérifie la disponibilité de `eg-media` sans jamais créer de dépendance fatale :
-- Détection du service : `class_exists( 'EG_MEDIA\Services\Piwigo' )`
-- Détection du bloc Gutenberg : `WP_Block_Type_Registry::get_instance()->is_registered( 'eg-media/viewer' )`
+Sur le même modèle que l'intégration `eg_backup_registered_locations`, `eg-media` expose une façade publique documentée afin que DAME n'appelle jamais de mécanique interne ni de chaîne de bloc brute :
 
-Si `eg-media` est inactif, les champs Piwigo restent masqués proprement (ou affichent une notice informative non bloquante).
+- **Détection non fatale** : `WP_Block_Type_Registry::get_instance()->is_registered( 'eg-media/viewer' )` et `apply_filters( 'eg_media_is_piwigo_ready', false )` (ou `class_exists( 'EG_MEDIA\Services\Piwigo' )`). Si `eg-media` est inactif, les champs Piwigo restent masqués proprement.
+- **Préchargement propre des assets hors Gutenberg** : `eg-media` expose le filtre **`eg_media_should_enqueue_viewer`** (évalué sur `wp_enqueue_scripts`) permettant à DAME d'annoncer qu'un album est lié à la fiche `dame_agenda` courante (`is_singular( 'dame_agenda' )` et `_dame_piwigo_album_id > 0`). Les styles et le Script Module `@wordpress/interactivity` d'`eg-media/viewer` sont ainsi enregistrés dès `<head>`, éliminant tout FOUC.
+- **Rendu programmatique sûr** : `EG_MEDIA\Blocks\Viewer::render_programmatic( array $attributes ): string` (et filtre `eg_media_render_viewer`) initialise proprement le contexte `WP_Block_Supports` requis par `get_block_wrapper_attributes()` avant d'exécuter `render.php` depuis `CPT\Agenda::display_event_details()`.
+- **Façade Piwigo & cache ciblé** :
+  - `eg_media_get_piwigo_albums` / `EG_MEDIA\Services\Piwigo::get_albums( bool $force_refresh = false )` ;
+  - **`EG_MEDIA\Services\Piwigo::get_album_summary( int $album_id ): ?array`** (filtre `eg_media_get_album_summary`) retournant `{ id, name, nb_images, cover_url }` : utilisé par la **checklist DAME** pour afficher *« ✓ Album Piwigo lié (N photos) »* ou une alerte *« ⚠ Album lié mais 0 photo »*, et par le hub **« Stages et Tournois (Passés) »** pour afficher vignette et compteur ;
+  - **`EG_MEDIA\Services\Piwigo::clear_album_cache( int $album_id ): void`** (action `eg_media_clear_album_cache`) : permet de purger instantanément le cache transient d'1 heure d'un album pendant ou juste après l'événement via un bouton **« Rafraîchir le cache photos »** sur la fiche événement.
 
-#### Sélecteur d'album Piwigo & Affichage automatique sur `dame_agenda`
+#### Sélecteur, Création d'album en 1 clic & Album annuel de saison
 
-1. Dans la metabox Médias / Après-événement de `dame_agenda`, un sélecteur déroulant liste les albums retournés par `( new \EG_MEDIA\Services\Piwigo() )->get_albums()` (avec un bouton « Rafraîchir la liste Piwigo » appelant `get_albums( true )` ou la route REST `GET /eg-media/v1/piwigo/albums`) et permet de choisir le mode d'affichage (`justified` par défaut ou `viewer`).
-2. Dès que `_dame_piwigo_album_id > 0` et que le bloc `eg-media/viewer` est enregistré, `CPT\Agenda::display_event_details()` ajoute automatiquement une section **« Photos de l'événement »** rendue via :
+1. **Sélecteur d'album Piwigo & affichage sur `dame_agenda`** : dans la metabox Médias / Après-événement de `dame_agenda`, un sélecteur liste les albums Piwigo disponibles (avec bouton rafraîchir) et le mode d'affichage (`justified` par défaut ou `viewer`). Dès que `_dame_piwigo_album_id > 0`, `CPT\Agenda::display_event_details()` rend automatiquement la section **« Photos de l'événement »** via `Viewer::render_programmatic()`.
+2. **Création d'album Piwigo en 1 clic (`pwg.categories.add`)** :
+   - `EG_MEDIA\Services\Piwigo` ajoute la méthode **`create_album( string $name, ?int $parent_id = null ): int|\WP_Error`** appelant l'API Piwigo `pwg.categories.add` (avec invalidation du cache de liste d'albums).
+   - Depuis la fiche `dame_agenda` (si `_dame_piwigo_album_id === 0`), un bouton **« Créer l'album Piwigo »** crée directement l'album sous l'album parent Piwigo de la saison configuré dans les réglages DAME et enregistre `_dame_piwigo_album_id`.
+3. **Rattachement automatique à l'Album WordPress de saison (`eg_media_album`)** :
+   - `eg-media` expose **`AlbumService::attach_piwigo_gallery( int $eg_album_post_id, int $piwigo_id ): bool`** (et l'action `eg_media_attach_piwigo_to_album`) ajoutant de façon idempotente la galerie Piwigo à un CPT `eg_media_album`.
+   - Dès qu'un album Piwigo est créé ou lié sur un événement DAME, celui-ci est automatiquement rattaché à l'Album annuel `eg_media_album` de la saison correspondante (configuré dans les réglages DAME), évitant tout oubli dans la page rétrospective de la saison.
 
-```php
-$block_markup = sprintf(
-    '<!-- wp:eg-media/viewer {"galleryId":%d,"gallerySource":"piwigo","layout":"%s","sortBy":"date","sortOrder":"ASC"} /-->',
-    $piwigo_album_id,
-    esc_attr( $piwigo_layout )
-);
-$gallery_html = do_blocks( $block_markup );
-```
+#### Endpoint REST public pour la PWA Mobile (`[eg-media]` + `[dame-pwa]`)
+
+`includes/API/Piwigo.php` réservant `/eg-media/v1/piwigo/album-images` aux éditeurs authentifiés et `dame-pwa` n'exécutant pas `@wordpress/interactivity`, `eg-media` expose une nouvelle route REST publique mise en cache :
+
+- **Route** : `GET /wp-json/eg-media/v1/public/piwigo/albums/(?P<id>\d+)/images`
+- **Permission** : `'__return_true'`, filtrée par `eg_media_is_public_album` (vérifiant que l'album Piwigo est public / autorisé, sans jamais exposer la clé API Piwigo).
+- **Contrat JSON** : `{ album_id: number, title: string, count: number, cover_url: string, images: Array<{ id: number, thumb_url: string, full_url: string, width: number, height: number, alt: string }> }`.
+- **Consommation `dame-pwa`** : permet d'afficher une galerie photo native (grille + visionneuse modale Ionic/Vue) directement dans `AgendaDetailPage.vue` et `NewsDetailPage.vue` (articles bilan).
 
 #### Bouton « Créer l'article bilan » en 1 clic
 
@@ -529,11 +538,11 @@ Lorsque l'événement approche de sa fin ou est terminé, le bouton **« Créer 
 | **PHP 8.4 & Typage** | Tous les nouveaux services, DTO et contrôleurs utilisent `declare(strict_types=1);`, des DTO `readonly` (ex. `EventChecklistStatusDTO`, `FeaturedEventDTO`), des Enums typés pour les statuts d'étape (`Done`, `Overdue`, `Upcoming`, `NotApplicable`, alignés avec le contrat TypeScript), et des types nullables explicites (`?Type $param = null`). |
 | **Options & Autoload** | La configuration des gabarits (`dame_event_profiles`) et le mapping des menus dynamiques (`dame_event_menu_settings`) sont enregistrés avec `'autoload' => false`. |
 | **Object Cache (`wp_cache_*`)** | Les requêtes de `FeaturedEventService` et du calculateur de menus dynamiques interrogent le groupe `dame_agenda` avant toute requête SQL/`WP_Query` et sont purgées atomiquement sur `save_post_dame_agenda`, `save_post_page`, `save_post_benevolat`, `save_post` (si `_dame_linked_agenda_id` présent) et `deleted_post`. |
-| **API REST (WP 7.1)** | Les nouveaux endpoints (`/dame/v1/featured-events`, `/dame/v1/events/preparation-dashboard` et l'extension de `/dame/v1/pwa-menu`) déclarent `args` avec `type`, `sanitize_callback` et `validate_callback`. Le champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, les routes admin et `/dame/v1/events/preparation-dashboard` sont strictement protégés selon la matrice de rôles `['administrator', 'editor', 'staff', 'entraineur']` / `edit_posts`. |
-| **Actions Admin & Sécurité** | Chaque action en 1 clic (`create_event_benevolat`, `create_event_promo`, `create_event_recap`) vérifie un nonce dédié (`check_admin_referer`), la capability utilisateur requise et valide les IDs via `absint()`. Toutes les sorties sont échappées (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`). |
-| **Assets & Interactivity API** | Le carrousel `[dame_featured_events]` / bloc `dame/featured-events` est compilé en Script Module ESM dans `assets/js/modules/featured-events.js` (externalisant `@wordpress/interactivity`), enregistré via `wp_register_script_module()`, et chargé **uniquement** lorsqu'au moins une bannière est rendue. |
+| **API REST (WP 7.1)** | Les nouveaux endpoints (`/dame/v1/featured-events`, `/dame/v1/events/preparation-dashboard`, `/eg-media/v1/public/piwigo/albums/{id}/images` et l'extension de `/dame/v1/pwa-menu`) déclarent `args` avec `type`, `sanitize_callback` et `validate_callback`. Le champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, les routes admin et `/dame/v1/events/preparation-dashboard` sont strictement protégés selon la matrice de rôles `['administrator', 'editor', 'staff', 'entraineur']` / `edit_posts`. |
+| **Actions Admin & Sécurité** | Chaque action en 1 clic (`create_event_benevolat`, `create_event_promo`, `create_event_recap`, création/purge d'album Piwigo) vérifie un nonce dédié (`check_admin_referer`), la capability utilisateur requise et valide les IDs via `absint()`. Toutes les sorties sont échappées (`esc_html`, `esc_attr`, `esc_url`, `wp_kses_post`). |
+| **Assets & Interactivity API** | Le carrousel `[dame_featured_events]` / bloc `dame/featured-events` est compilé en Script Module ESM dans `assets/js/modules/featured-events.js` (externalisant `@wordpress/interactivity`), enregistré via `wp_register_script_module()`, et chargé **uniquement** lorsqu'au moins une bannière est rendue. Côté `eg-media`, `eg_media_should_enqueue_viewer` assure le préchargement dès `<head>` sur `is_singular('dame_agenda')`. |
 | **Safari / WebKit & Web Vitals** | Aucun `backdrop-filter: blur(...)` (notamment sur le Bottom Sheet de filtres PWA, qui utilise `overscroll-behavior: contain` sans `overflow: hidden` sur `body`) ; `content-visibility: auto; contain-intrinsic-size: ...;` appliqué sur les grilles de cartes du hub `[dame_tournaments_hub]`. |
-| **Frontière multi-dépôts (`dame` / `dame-pwa`)** | Dépôt **`dame`** : les contrats `DameFeaturedEventItem` (`src/types/api/featured-events.ts`), `EventPreparationSummary` (`src/types/api/event-preparation.ts`) et les champs étendus du menu PWA vivent dans `src/types/api/` (ré-exportés par `src/types/index.ts`) sans aucune dépendance WordPress ni DOM.<br/>Dépôt **`dame-pwa`** : les vues et composants Ionic/Vue résident dans `dame-pwa/pwa/src/` (`DataTableToolbar.vue`, `EventsPage.vue`, `FeaturedEventsBanner`, widget Tableau de bord). |
+| **Frontière multi-dépôts (`dame` / `dame-pwa` / `eg-media`)** | Dépôt **`dame`** : les contrats `DameFeaturedEventItem` (`src/types/api/featured-events.ts`), `EventPreparationSummary` (`src/types/api/event-preparation.ts`) et les champs étendus du menu PWA vivent dans `src/types/api/` (ré-exportés par `src/types/index.ts`) sans aucune dépendance WordPress ni DOM.<br/>Dépôt **`dame-pwa`** : les vues et composants Ionic/Vue résident dans `dame-pwa/pwa/src/` (`DataTableToolbar.vue`, `EventsPage.vue`, `FeaturedEventsBanner`, widget Tableau de bord, galerie Piwigo native).<br/>Dépôt **`eg-media`** : façade publique/hooks (`eg_media_should_enqueue_viewer`, `Viewer::render_programmatic()`, `get_album_summary()`, `clear_album_cache()`, `create_album()`, `AlbumService::attach_piwigo_gallery()`) et route REST publique `/eg-media/v1/public/piwigo/albums/{id}/images`. |
 | **Gouvernance `AGENTS.md` & Versioning** | L'ajout des 3 nouveaux shortcodes/blocs (`dame_featured_events`, `dame_tournaments_hub`, `dame_event_registration`) implique la mise à jour du périmètre d'exhaustivité des shortcodes dans `dame/AGENTS.md` (passage de 6 à 9) et l'intégration des nouveaux `block.json` dans `scripts/version-sync.cjs`. |
 
 ---
@@ -555,7 +564,7 @@ Pour sécuriser le déploiement sans régression sur l'existant, l'implémentati
    - **`[dame]`** : calculateur de checklist (`ChecklistEvaluator`), metabox « Cycle de vie & Checklist » avec toggles `N/A`, colonne « Préparation » dans `ListTables\Agenda`, actions 1 clic (appel bénévoles sans synchro article prématurée, brouillon promo Mailing avec redirection vers l'éditeur puis suivi dans `Mailing\Processor`), service `PreparationDashboardService`, widget Tableau de bord WordPress, endpoint REST `GET /dame/v1/events/preparation-dashboard`, champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, contrat TypeScript `src/types/api/event-preparation.ts`.
    - **`[dame-pwa]`** : widget pense-bête sous « Anniversaires à venir » dans `views/admin/HomePage.vue`, refonte responsive transverse de `DataTableToolbar.vue` (uniformisation sur `EventsPage`, `MembersPage`, `ContactsPage`, `HelloAssoPage` et `MessagesPage` : barre mobile `[Recherche | Filtres (N) | ⬇ CSV]` + ligne fine rapide/puces actives + Bottom Sheet `IonModal`), filtres Événements (colonnes masquées `period` « À venir » par défaut, `category`, `tracked`), mini-badge en liste et bloc lecture seule « Avancement de la préparation » sur `AdminAgendaDetailPage.vue` (sans lien `wp-admin`).
 
-4. **Lot 4 — Après-Événement : Intégration `eg-media` (Piwigo) & Article Bilan `[dame]`**
-   - Metabox sélecteur d'album Piwigo (couplage faible avec `EG_MEDIA\Services\Piwigo`).
-   - Rendu automatique de la visionneuse `eg-media/viewer` sur la fiche `dame_agenda`.
-   - Action 1 clic « Créer l'article bilan » générant le brouillon WordPress pré-rempli avec le bloc `eg-media/viewer` et la liaison bidirectionnelle avec l'événement.
+4. **Lot 4 — Après-Événement : Intégration `eg-media` (Piwigo) & Article Bilan `[eg-media]` + `[dame]` + `[dame-pwa]`**
+   - **`[eg-media]`** : façade publique et hooks (`eg_media_should_enqueue_viewer`, `Viewer::render_programmatic()`, `eg_media_get_piwigo_albums`), `Piwigo::get_album_summary()`, `Piwigo::clear_album_cache()`, `Piwigo::create_album()` (`pwg.categories.add`), `AlbumService::attach_piwigo_gallery()` et route REST publique `GET /wp-json/eg-media/v1/public/piwigo/albums/{id}/images`.
+   - **`[dame]`** : sélecteur et création 1-clic d'album Piwigo (sous l'album parent de saison), rattachement automatique à l'album annuel `eg_media_album`, préchargement des assets + rendu programmatique sur `dame_agenda`, affichage du compteur / alerte « 0 photo » et bouton de purge cache dans la checklist, et action 1-clic « Créer l'article bilan » générant le brouillon pré-rempli avec le bloc `eg-media/viewer`.
+   - **`[dame-pwa]`** : consommation de `/eg-media/v1/public/piwigo/albums/{id}/images` pour l'affichage natif de la galerie photos dans les fiches événement (`AgendaDetailPage.vue`) et articles bilan (`NewsDetailPage.vue`).
