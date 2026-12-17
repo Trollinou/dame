@@ -158,7 +158,20 @@ class TournamentsHub {
 										<span class="dame-tournaments-hub__badge"><?php echo esc_html( (string) $event['profile_label'] ); ?></span>
 										<?php if ( ! empty( $event['has_photos'] ) ) : ?>
 											<span class="dame-tournaments-hub__badge dame-tournaments-hub__badge--photos">
-												📷 <?php esc_html_e( 'Photos disponibles', 'dame' ); ?>
+												📷
+												<?php if ( ! empty( $event['photos_count'] ) ) : ?>
+													<?php
+													echo esc_html(
+														sprintf(
+															/* translators: %d: Number of photos */
+															__( '%d photos disponibles', 'dame' ),
+															(int) $event['photos_count']
+														)
+													);
+													?>
+												<?php else : ?>
+													<?php esc_html_e( 'Photos disponibles', 'dame' ); ?>
+												<?php endif; ?>
 											</span>
 										<?php endif; ?>
 									</div>

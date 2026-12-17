@@ -11,6 +11,7 @@ namespace DAME\CPT;
 
 use DateTime;
 use DAME\Services\Agenda\EventResolver;
+use DAME\Services\Agenda\PiwigoIntegrationService;
 use WP_Post;
 use WP_Query;
 
@@ -364,6 +365,24 @@ class Agenda {
 				$details_html .= '</a>';
 				$details_html .= '</div>';
 				$details_html .= '</div>';
+			}
+
+			// Piwigo Photo Gallery (eg-media programmatic viewer).
+			$piwigo_album_id = (int) get_post_meta( $post_id, '_dame_piwigo_album_id', true );
+			if ( $piwigo_album_id > 0 && PiwigoIntegrationService::is_available() ) {
+				$piwigo_source = (string) get_post_meta( $post_id, '_dame_piwigo_source', true );
+				$piwigo_layout = (string) get_post_meta( $post_id, '_dame_piwigo_layout', true );
+				$viewer_html   = ( new PiwigoIntegrationService() )->render_viewer(
+					$piwigo_album_id,
+					'' !== $piwigo_source ? $piwigo_source : 'piwigo',
+					'' !== $piwigo_layout ? $piwigo_layout : 'justified'
+				);
+				if ( '' !== $viewer_html ) {
+					$details_html .= '<div class="dame-event-detail-item dame-event-photos">';
+					$details_html .= '<h4>📷 ' . esc_html__( 'Photos de l\'événement', 'dame' ) . '</h4>';
+					$details_html .= $viewer_html;
+					$details_html .= '</div>';
+				}
 			}
 
 			$details_html .= '</div>';

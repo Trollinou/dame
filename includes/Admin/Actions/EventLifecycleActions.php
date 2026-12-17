@@ -11,6 +11,7 @@ namespace DAME\Admin\Actions;
 
 use DAME\Services\Agenda\EventProfileService;
 use DAME\Services\Agenda\EventResolver;
+use DAME\Services\Agenda\PiwigoIntegrationService;
 use DAME\Services\Agenda\PreparationDashboardService;
 use DAME\Services\BenevolatArticleSync;
 use DateTimeImmutable;
@@ -29,6 +30,10 @@ class EventLifecycleActions {
 		add_action( 'admin_post_dame_create_event_benevolat', array( $this, 'handle_create_benevolat' ) );
 		add_action( 'admin_post_dame_create_event_promo', array( $this, 'handle_create_promo' ) );
 		add_action( 'admin_post_dame_toggle_checklist_step', array( $this, 'handle_toggle_step' ) );
+		add_action( 'admin_post_dame_create_event_piwigo_album', array( $this, 'handle_create_piwigo_album' ) );
+		add_action( 'admin_post_dame_clear_event_piwigo_cache', array( $this, 'handle_clear_piwigo_cache' ) );
+		add_action( 'admin_post_dame_create_event_recap', array( $this, 'handle_create_recap' ) );
+		add_action( 'admin_notices', array( $this, 'render_notices' ) );
 	}
 
 	/**
@@ -250,6 +255,186 @@ class EventLifecycleActions {
 
 		wp_safe_redirect( admin_url( 'post.php?post=' . $event_id . '&action=edit' ) );
 		exit;
+	}
+
+	/**
+	 * Creates a Piwigo album under the configured seasonal parent album in 1 click.
+	 */
+	public function handle_create_piwigo_album(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Validated immediately via check_admin_referer.
+		$event_id = isset( $_GET['event_id'] ) ? absint( $_GET['event_id'] ) : 0;
+		check_admin_referer( 'dame_create_event_piwigo_album_' . $event_id );
+
+		if ( $event_id <= 0 || ! current_user_can( 'edit_post', $event_id ) ) {
+			wp_die( esc_html__( 'Permissions insuffisantes.', 'dame' ) );
+		}
+
+		$piwigo_service = new PiwigoIntegrationService();
+		$settings       = $piwigo_service->get_settings();
+		$parent_id      = $settings['piwigo_parent_album_id'] > 0 ? $settings['piwigo_parent_album_id'] : null;
+		$album_title    = (string) get_the_title( $event_id );
+
+		$result = $piwigo_service->create_album( $album_title, $parent_id );
+		if ( is_wp_error( $result ) ) {
+			$this->store_notice( 'error', $result->get_error_message() );
+			wp_safe_redirect( admin_url( 'post.php?post=' . $event_id . '&action=edit' ) );
+			exit;
+		}
+
+		update_post_meta( $event_id, '_dame_piwigo_album_id', $result );
+		update_post_meta( $event_id, '_dame_piwigo_source', 'piwigo' );
+		if ( '' === (string) get_post_meta( $event_id, '_dame_piwigo_layout', true ) ) {
+			update_post_meta( $event_id, '_dame_piwigo_layout', 'justified' );
+		}
+
+		$piwigo_service->attach_to_season_album( $result, $album_title );
+		( new PreparationDashboardService() )->invalidate_cache();
+
+		$this->store_notice(
+			'success',
+			sprintf(
+				/* translators: %s: Album title */
+				__( 'Album Piwigo « %s » créé et associé à l\'événement.', 'dame' ),
+				$album_title
+			)
+		);
+
+		wp_safe_redirect( admin_url( 'post.php?post=' . $event_id . '&action=edit' ) );
+		exit;
+	}
+
+	/**
+	 * Purges the eg-media cache for the linked Piwigo album.
+	 */
+	public function handle_clear_piwigo_cache(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Validated immediately via check_admin_referer.
+		$event_id = isset( $_GET['event_id'] ) ? absint( $_GET['event_id'] ) : 0;
+		check_admin_referer( 'dame_clear_event_piwigo_cache_' . $event_id );
+
+		if ( $event_id <= 0 || ! current_user_can( 'edit_post', $event_id ) ) {
+			wp_die( esc_html__( 'Permissions insuffisantes.', 'dame' ) );
+		}
+
+		$album_id = (int) get_post_meta( $event_id, '_dame_piwigo_album_id', true );
+		if ( $album_id > 0 ) {
+			( new PiwigoIntegrationService() )->clear_album_cache( $album_id );
+			( new PreparationDashboardService() )->invalidate_cache();
+			$this->store_notice( 'success', __( 'Cache photos Piwigo rafraîchi.', 'dame' ) );
+		}
+
+		wp_safe_redirect( admin_url( 'post.php?post=' . $event_id . '&action=edit' ) );
+		exit;
+	}
+
+	/**
+	 * Creates a pre-filled Gutenberg recap blog post (post_type = post) in 1 click.
+	 */
+	public function handle_create_recap(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Validated immediately via check_admin_referer.
+		$event_id = isset( $_GET['event_id'] ) ? absint( $_GET['event_id'] ) : 0;
+		check_admin_referer( 'dame_create_event_recap_' . $event_id );
+
+		if ( $event_id <= 0 || ! current_user_can( 'edit_posts' ) || ! current_user_can( 'edit_post', $event_id ) ) {
+			wp_die( esc_html__( 'Permissions insuffisantes.', 'dame' ) );
+		}
+
+		$existing_recap_id = (int) get_post_meta( $event_id, '_dame_linked_recap_post_id', true );
+		if ( $existing_recap_id > 0 && 'trash' !== get_post_status( $existing_recap_id ) ) {
+			wp_safe_redirect( admin_url( 'post.php?post=' . $existing_recap_id . '&action=edit' ) );
+			exit;
+		}
+
+		$event_title     = (string) get_the_title( $event_id );
+		$start_date      = (string) get_post_meta( $event_id, '_dame_start_date', true );
+		$end_date        = (string) get_post_meta( $event_id, '_dame_end_date', true );
+		$location        = (string) get_post_meta( $event_id, '_dame_location_name', true );
+		$city            = (string) get_post_meta( $event_id, '_dame_city', true );
+		$place           = trim( $location . ( '' !== $location && '' !== $city ? ' — ' : '' ) . $city );
+		$date_label      = $this->format_date_range( $start_date, $end_date );
+		$canonical_url   = ( new EventResolver() )->get_canonical_url( $event_id );
+		$piwigo_album_id = (int) get_post_meta( $event_id, '_dame_piwigo_album_id', true );
+		$piwigo_layout   = (string) get_post_meta( $event_id, '_dame_piwigo_layout', true );
+
+		$content = PiwigoIntegrationService::build_recap_gutenberg_content(
+			$event_title,
+			$date_label,
+			$place,
+			$canonical_url,
+			$piwigo_album_id,
+			'' !== $piwigo_layout ? $piwigo_layout : 'justified'
+		);
+
+		$recap_id = wp_insert_post(
+			array(
+				'post_type'    => 'post',
+				'post_status'  => 'draft',
+				'post_title'   => sprintf(
+					/* translators: %s: Event title */
+					__( 'Retour sur %s', 'dame' ),
+					$event_title
+				),
+				'post_content' => $content,
+			),
+			true
+		);
+
+		if ( is_wp_error( $recap_id ) || $recap_id <= 0 ) {
+			wp_die( esc_html__( 'Impossible de créer l\'article bilan.', 'dame' ) );
+		}
+
+		$banner_id    = (int) get_post_meta( $event_id, '_dame_event_banner_id', true );
+		$poster_id    = (int) get_post_meta( $event_id, '_dame_event_poster_id', true );
+		$thumbnail_id = $banner_id > 0 ? $banner_id : $poster_id;
+		if ( $thumbnail_id > 0 && wp_attachment_is_image( $thumbnail_id ) ) {
+			set_post_thumbnail( (int) $recap_id, $thumbnail_id );
+		}
+
+		update_post_meta( $event_id, '_dame_linked_recap_post_id', (int) $recap_id );
+		update_post_meta( (int) $recap_id, '_dame_linked_agenda_id', $event_id );
+
+		( new PreparationDashboardService() )->invalidate_cache();
+
+		wp_safe_redirect( admin_url( 'post.php?post=' . (int) $recap_id . '&action=edit' ) );
+		exit;
+	}
+
+	/**
+	 * Displays transient admin notices triggered by lifecycle 1-click actions.
+	 */
+	public function render_notices(): void {
+		$user_id = get_current_user_id();
+		if ( $user_id <= 0 ) {
+			return;
+		}
+
+		$notice = get_transient( 'dame_lifecycle_action_notice_' . $user_id );
+		if ( ! is_array( $notice ) || empty( $notice['message'] ) ) {
+			return;
+		}
+
+		delete_transient( 'dame_lifecycle_action_notice_' . $user_id );
+		$cls = ( 'error' === ( $notice['type'] ?? '' ) ) ? 'notice-error' : 'notice-success';
+		echo '<div class="notice ' . esc_attr( $cls ) . ' is-dismissible"><p>' . esc_html( (string) $notice['message'] ) . '</p></div>';
+	}
+
+	/**
+	 * Stores a short-lived admin notice for the current user.
+	 *
+	 * @param string $type    Notice type ('success' or 'error').
+	 * @param string $message Notice text.
+	 */
+	private function store_notice( string $type, string $message ): void {
+		$user_id = get_current_user_id();
+		if ( $user_id > 0 && '' !== $message ) {
+			set_transient(
+				'dame_lifecycle_action_notice_' . $user_id,
+				array(
+					'type'    => $type,
+					'message' => $message,
+				),
+				60
+			);
+		}
 	}
 
 	/**

@@ -44,6 +44,7 @@ use DAME\Services\Birthday;
 use DAME\Services\Newsletter as NewsletterService;
 use DAME\Services\Agenda\DynamicMenuService;
 use DAME\Services\Agenda\FeaturedEventService;
+use DAME\Services\Agenda\PiwigoIntegrationService;
 use DAME\Services\Agenda\PreparationDashboardService;
 use DAME\Services\Membership_Role_Sync;
 use DAME\Services\Offline_Season_Contract;
@@ -193,6 +194,9 @@ class Plugin {
 
 		$preparation_dashboard_service = new PreparationDashboardService();
 		$preparation_dashboard_service->init();
+
+		$piwigo_integration_service = new PiwigoIntegrationService();
+		$piwigo_integration_service->init();
 
 		$cron_manager = new Cron();
 		$cron_manager->init();

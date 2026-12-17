@@ -11,6 +11,7 @@ namespace DAME\Admin\Settings\Tabs;
 
 use DAME\Services\Agenda\DynamicMenuService;
 use DAME\Services\Agenda\EventProfileService;
+use DAME\Services\Agenda\PiwigoIntegrationService;
 
 /**
  * Class Agenda
@@ -33,17 +34,27 @@ class Agenda {
 	private DynamicMenuService $menu_service;
 
 	/**
+	 * Piwigo integration service.
+	 *
+	 * @var PiwigoIntegrationService
+	 */
+	private PiwigoIntegrationService $piwigo_service;
+
+	/**
 	 * Constructor.
 	 *
-	 * @param EventProfileService|null $profile_service Optional profile service.
-	 * @param DynamicMenuService|null  $menu_service    Optional dynamic menu service.
+	 * @param EventProfileService|null      $profile_service Optional profile service.
+	 * @param DynamicMenuService|null       $menu_service    Optional dynamic menu service.
+	 * @param PiwigoIntegrationService|null $piwigo_service  Optional Piwigo service.
 	 */
 	public function __construct(
 		?EventProfileService $profile_service = null,
-		?DynamicMenuService $menu_service = null
+		?DynamicMenuService $menu_service = null,
+		?PiwigoIntegrationService $piwigo_service = null
 	) {
 		$this->profile_service = $profile_service ?? new EventProfileService();
 		$this->menu_service    = $menu_service ?? new DynamicMenuService( $this->profile_service );
+		$this->piwigo_service  = $piwigo_service ?? new PiwigoIntegrationService();
 	}
 
 	/**
@@ -74,6 +85,17 @@ class Agenda {
 		register_setting(
 			'dame_agenda_profiles_group',
 			DynamicMenuService::OPTION_NAME,
+			array(
+				'type'         => 'array',
+				'default'      => array(),
+				'show_in_rest' => false,
+				'autoload'     => false,
+			)
+		);
+
+		register_setting(
+			'dame_agenda_profiles_group',
+			PiwigoIntegrationService::OPTION_NAME,
 			array(
 				'type'         => 'array',
 				'default'      => array(),
@@ -164,6 +186,15 @@ class Agenda {
 		);
 		$this->menu_service->save_settings( $raw_menu_settings );
 
+		if ( isset( $_POST['dame_piwigo_parent_album_id'] ) || isset( $_POST['dame_season_eg_album_id'] ) ) {
+			$this->piwigo_service->save_settings(
+				array(
+					'piwigo_parent_album_id' => isset( $_POST['dame_piwigo_parent_album_id'] ) ? absint( $_POST['dame_piwigo_parent_album_id'] ) : 0,
+					'season_eg_album_id'     => isset( $_POST['dame_season_eg_album_id'] ) ? absint( $_POST['dame_season_eg_album_id'] ) : 0,
+				)
+			);
+		}
+
 		wp_safe_redirect( add_query_arg( 'dame_agenda_notice', 'saved', $redirect_url ) );
 		exit;
 	}
@@ -202,6 +233,18 @@ class Agenda {
 		$menu_settings    = $this->menu_service->get_settings();
 		$nav_menus        = wp_get_nav_menus();
 		$pwa_menu_items   = wp_get_nav_menu_items( 'Menu_PWA' );
+		$piwigo_available = PiwigoIntegrationService::is_available();
+		$piwigo_settings  = $this->piwigo_service->get_settings();
+		$piwigo_albums    = $piwigo_available ? $this->piwigo_service->get_albums() : array();
+		$eg_albums        = $piwigo_available ? get_posts(
+			array(
+				'post_type'      => 'eg_media_album',
+				'post_status'    => array( 'publish', 'draft', 'private' ),
+				'posts_per_page' => -1,
+				'orderby'        => 'date',
+				'order'          => 'DESC',
+			)
+		) : array();
 		?>
 		<form method="post" action="">
 			<?php wp_nonce_field( 'dame_agenda_profiles_action', 'dame_agenda_profiles_nonce' ); ?>
@@ -422,6 +465,45 @@ class Agenda {
 					</tr>
 				</tbody>
 			</table>
+
+			<?php if ( $piwigo_available ) : ?>
+				<h2 style="margin-top: 28px;"><?php esc_html_e( 'Photos Piwigo & Album annuel de saison (eg-media)', 'dame' ); ?></h2>
+				<p class="description">
+					<?php esc_html_e( 'Configurez l\'album parent Piwigo sous lequel créer les nouveaux albums d\'événement en 1 clic, ainsi que l\'Album WordPress annuel auquel ils seront automatiquement rattachés.', 'dame' ); ?>
+				</p>
+				<table class="form-table" role="presentation">
+					<tbody>
+						<tr>
+							<th scope="row"><label for="dame_piwigo_parent_album_id"><?php esc_html_e( 'Album parent Piwigo de la saison', 'dame' ); ?></label></th>
+							<td>
+								<select id="dame_piwigo_parent_album_id" name="dame_piwigo_parent_album_id" class="regular-text">
+									<option value="0"><?php esc_html_e( '— Racine Piwigo —', 'dame' ); ?></option>
+									<?php foreach ( $piwigo_albums as $p_album ) : ?>
+										<option value="<?php echo esc_attr( (string) ( $p_album['id'] ?? 0 ) ); ?>" <?php selected( $piwigo_settings['piwigo_parent_album_id'], (int) ( $p_album['id'] ?? 0 ) ); ?>>
+											<?php echo esc_html( (string) ( $p_album['name'] ?? '' ) ); ?>
+										</option>
+									<?php endforeach; ?>
+								</select>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="dame_season_eg_album_id"><?php esc_html_e( 'Album annuel WordPress (eg_media_album)', 'dame' ); ?></label></th>
+							<td>
+								<select id="dame_season_eg_album_id" name="dame_season_eg_album_id" class="regular-text">
+									<option value="0"><?php esc_html_e( '— Aucun rattachement automatique —', 'dame' ); ?></option>
+									<?php if ( is_array( $eg_albums ) ) : ?>
+										<?php foreach ( $eg_albums as $eg_album ) : ?>
+											<option value="<?php echo esc_attr( (string) $eg_album->ID ); ?>" <?php selected( $piwigo_settings['season_eg_album_id'], (int) $eg_album->ID ); ?>>
+												<?php echo esc_html( (string) $eg_album->post_title ); ?>
+											</option>
+										<?php endforeach; ?>
+									<?php endif; ?>
+								</select>
+							</td>
+						</tr>
+					</tbody>
+				</table>
+			<?php endif; ?>
 
 			<p class="submit" style="display: flex; gap: 12px; align-items: center;">
 				<?php submit_button( __( 'Enregistrer les profils', 'dame' ), 'primary', 'submit', false ); ?>

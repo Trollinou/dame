@@ -33,6 +33,10 @@ export interface AgendaEventMeta {
 	_dame_agenda_description?: string;
 	_dame_linked_benevolat_id?: number | null;
 	_dame_linked_ha_campaign_id?: number | null;
+	_dame_piwigo_album_id?: number;
+	_dame_piwigo_source?: string;
+	_dame_piwigo_layout?: string;
+	_dame_linked_recap_post_id?: number;
 }
 
 export interface LinkedBenevolatSummary {

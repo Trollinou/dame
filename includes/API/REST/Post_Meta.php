@@ -428,6 +428,36 @@ class Post_Meta {
 			)
 		);
 
+		// Album Piwigo associé à un article bilan (depuis l'événement lié ou le bloc eg-media/viewer).
+		register_rest_field(
+			'post',
+			'piwigo_album_id',
+			array(
+				'get_callback' => static function ( array $post_arr ): int {
+					$post_id   = (int) $post_arr['id'];
+					$agenda_id = (int) get_post_meta( $post_id, '_dame_linked_agenda_id', true );
+					if ( $agenda_id > 0 ) {
+						$album_id = (int) get_post_meta( $agenda_id, '_dame_piwigo_album_id', true );
+						if ( $album_id > 0 ) {
+							return $album_id;
+						}
+					}
+
+					$content = (string) get_post_field( 'post_content', $post_id );
+					if ( '' !== $content && function_exists( 'parse_blocks' ) ) {
+						$blocks = parse_blocks( $content );
+						return \DAME\Services\Agenda\PiwigoIntegrationService::extract_piwigo_album_id_from_blocks( $blocks );
+					}
+
+					return 0;
+				},
+				'schema'       => array(
+					'description' => __( 'ID de l\'album Piwigo associé à cet article.', 'dame' ),
+					'type'        => 'integer',
+				),
+			)
+		);
+
 		// Rapport d'envoi et d'ouverture pour les Messages.
 		register_rest_field(
 			'dame_message',

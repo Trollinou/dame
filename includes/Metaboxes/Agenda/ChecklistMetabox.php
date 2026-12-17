@@ -11,6 +11,7 @@ namespace DAME\Metaboxes\Agenda;
 
 use DAME\Enums\EventChecklistStepStatus;
 use DAME\Services\Agenda\ChecklistEvaluator;
+use DAME\Services\Agenda\PiwigoIntegrationService;
 use WP_Post;
 
 /**
@@ -207,8 +208,41 @@ class ChecklistMetabox {
 				break;
 
 			case 'piwigo':
+				if ( ! PiwigoIntegrationService::is_available() ) {
+					echo '<span class="description">' . esc_html__( 'EG Media / Piwigo non configuré', 'dame' ) . '</span>';
+					break;
+				}
+				$album_id = (int) get_post_meta( $event_id, '_dame_piwigo_album_id', true );
+				if ( $album_id > 0 && $is_saved ) {
+					$clear_url = wp_nonce_url(
+						admin_url( 'admin-post.php?action=dame_clear_event_piwigo_cache&event_id=' . $event_id ),
+						'dame_clear_event_piwigo_cache_' . $event_id
+					);
+					echo '<a href="' . esc_url( $clear_url ) . '" class="button button-small">' . esc_html__( 'Rafraîchir le cache photos', 'dame' ) . '</a>';
+				} elseif ( $is_saved ) {
+					$create_album_url = wp_nonce_url(
+						admin_url( 'admin-post.php?action=dame_create_event_piwigo_album&event_id=' . $event_id ),
+						'dame_create_event_piwigo_album_' . $event_id
+					);
+					echo '<a href="' . esc_url( $create_album_url ) . '" class="button button-small button-primary">' . esc_html__( 'Créer l\'album Piwigo', 'dame' ) . '</a>';
+				} else {
+					echo '<span class="description">' . esc_html__( 'Enregistrez d\'abord', 'dame' ) . '</span>';
+				}
+				break;
+
 			case 'recap_post':
-				echo '<span class="description">' . esc_html__( 'Disponible au Lot 4 (Piwigo / Bilan)', 'dame' ) . '</span>';
+				$recap_id = (int) get_post_meta( $event_id, '_dame_linked_recap_post_id', true );
+				if ( $recap_id > 0 && 'trash' !== get_post_status( $recap_id ) ) {
+					echo '<a href="' . esc_url( (string) get_edit_post_link( $recap_id ) ) . '" class="button button-small">' . esc_html__( 'Modifier le bilan', 'dame' ) . '</a>';
+				} elseif ( $is_saved ) {
+					$recap_url = wp_nonce_url(
+						admin_url( 'admin-post.php?action=dame_create_event_recap&event_id=' . $event_id ),
+						'dame_create_event_recap_' . $event_id
+					);
+					echo '<a href="' . esc_url( $recap_url ) . '" class="button button-small button-primary">' . esc_html__( 'Créer l\'article bilan', 'dame' ) . '</a>';
+				} else {
+					echo '<span class="description">' . esc_html__( 'Enregistrez d\'abord', 'dame' ) . '</span>';
+				}
 				break;
 		}
 	}

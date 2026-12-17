@@ -384,9 +384,23 @@ class ChecklistEvaluator {
 
 			case 'piwigo':
 				$album_id = (int) get_post_meta( $event_id, '_dame_piwigo_album_id', true );
+				$detail   = '';
+				if ( $album_id > 0 && PiwigoIntegrationService::is_available() ) {
+					$summary = ( new PiwigoIntegrationService() )->get_album_summary( $album_id );
+					if ( is_array( $summary ) ) {
+						$nb_images = (int) $summary['nb_images'];
+						$detail    = $nb_images > 0
+							? sprintf(
+								/* translators: %d: Number of photos */
+								__( 'Album Piwigo lié (%d photo(s))', 'dame' ),
+								$nb_images
+							)
+							: __( '⚠ Album lié mais 0 photo', 'dame' );
+					}
+				}
 				return array(
 					'done'   => $album_id > 0,
-					'detail' => '',
+					'detail' => $detail,
 				);
 
 			case 'recap_post':

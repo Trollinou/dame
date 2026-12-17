@@ -514,6 +514,18 @@ class DynamicMenuService {
 					? (string) get_permalink( $recap_post_id )
 					: '';
 				$piwigo_album_id = (int) get_post_meta( $event_id, '_dame_piwigo_album_id', true );
+				$photos_count    = 0;
+				$resolved_thumb  = is_string( $thumb_url ) ? $thumb_url : '';
+
+				if ( $piwigo_album_id > 0 && PiwigoIntegrationService::is_available() ) {
+					$piwigo_summary = ( new PiwigoIntegrationService() )->get_album_summary( $piwigo_album_id );
+					if ( is_array( $piwigo_summary ) ) {
+						$photos_count = (int) $piwigo_summary['nb_images'];
+						if ( '' === $resolved_thumb && '' !== (string) $piwigo_summary['cover_url'] ) {
+							$resolved_thumb = (string) $piwigo_summary['cover_url'];
+						}
+					}
+				}
 
 				$card = array(
 					'id'                => $event_id,
@@ -524,12 +536,13 @@ class DynamicMenuService {
 					'end_date'          => '' !== $end_date ? $end_date : $start_date,
 					'city'              => (string) get_post_meta( $event_id, '_dame_city', true ),
 					'location_name'     => (string) get_post_meta( $event_id, '_dame_location_name', true ),
-					'thumbnail_url'     => is_string( $thumb_url ) ? $thumb_url : '',
+					'thumbnail_url'     => $resolved_thumb,
 					'canonical_url'     => $this->event_resolver->get_canonical_url( $event_id ),
 					'helloasso_url'     => $ha_url,
 					'registration_open' => $reg_open,
 					'recap_url'         => $recap_url,
 					'has_photos'        => $piwigo_album_id > 0,
+					'photos_count'      => $photos_count,
 					'season'            => $season_key,
 				);
 

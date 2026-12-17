@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace DAME\Metaboxes\Agenda;
 
 use DAME\Services\Agenda\EventProfileService;
+use DAME\Services\Agenda\PiwigoIntegrationService;
 use WP_Post;
 
 /**
@@ -59,6 +60,18 @@ class LifecycleMetabox {
 
 		$ffe_registered = (bool) get_post_meta( $post->ID, '_dame_ffe_registered', true );
 		$ffe_url        = (string) get_post_meta( $post->ID, '_dame_ffe_url', true );
+
+		$piwigo_available = PiwigoIntegrationService::is_available();
+		$piwigo_service   = new PiwigoIntegrationService();
+		$piwigo_album_id  = (int) get_post_meta( $post->ID, '_dame_piwigo_album_id', true );
+		$piwigo_layout    = (string) get_post_meta( $post->ID, '_dame_piwigo_layout', true );
+		if ( ! in_array( $piwigo_layout, array( 'justified', 'viewer' ), true ) ) {
+			$piwigo_layout = 'justified';
+		}
+		$piwigo_albums  = $piwigo_available ? $piwigo_service->get_albums() : array();
+		$piwigo_summary = ( $piwigo_available && $piwigo_album_id > 0 ) ? $piwigo_service->get_album_summary( $piwigo_album_id ) : null;
+		$recap_post_id  = (int) get_post_meta( $post->ID, '_dame_linked_recap_post_id', true );
+		$is_saved       = 'auto-draft' !== $post->post_status && $post->ID > 0;
 
 		$banner_url = $banner_id > 0 ? wp_get_attachment_image_url( $banner_id, 'medium' ) : false;
 		$poster_url = $poster_id > 0 ? wp_get_attachment_image_url( $poster_id, 'medium' ) : false;
@@ -214,6 +227,104 @@ class LifecycleMetabox {
 							/>
 						</td>
 					</tr>
+
+					<?php if ( $piwigo_available ) : ?>
+						<tr>
+							<th scope="row"><label for="dame_piwigo_album_id"><?php esc_html_e( 'Album photos Piwigo', 'dame' ); ?></label></th>
+							<td>
+								<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+									<select name="dame_piwigo_album_id" id="dame_piwigo_album_id" class="regular-text">
+										<option value="0"><?php esc_html_e( '— Aucun album Piwigo lié —', 'dame' ); ?></option>
+										<?php foreach ( $piwigo_albums as $p_album ) : ?>
+											<option value="<?php echo esc_attr( (string) ( $p_album['id'] ?? 0 ) ); ?>" <?php selected( $piwigo_album_id, (int) ( $p_album['id'] ?? 0 ) ); ?>>
+												<?php echo esc_html( (string) ( $p_album['name'] ?? '' ) ); ?>
+											</option>
+										<?php endforeach; ?>
+									</select>
+
+									<select name="dame_piwigo_layout" aria-label="<?php esc_attr_e( 'Disposition de la galerie', 'dame' ); ?>">
+										<option value="justified" <?php selected( $piwigo_layout, 'justified' ); ?>><?php esc_html_e( 'Grille justifiée (défaut)', 'dame' ); ?></option>
+										<option value="viewer" <?php selected( $piwigo_layout, 'viewer' ); ?>><?php esc_html_e( 'Visionneuse / Diaporama', 'dame' ); ?></option>
+									</select>
+
+									<?php if ( $is_saved && 0 === $piwigo_album_id ) : ?>
+										<?php
+										$create_album_url = wp_nonce_url(
+											admin_url( 'admin-post.php?action=dame_create_event_piwigo_album&event_id=' . $post->ID ),
+											'dame_create_event_piwigo_album_' . $post->ID
+										);
+										?>
+										<a href="<?php echo esc_url( $create_album_url ); ?>" class="button button-secondary">
+											<?php esc_html_e( 'Créer l\'album Piwigo', 'dame' ); ?>
+										</a>
+									<?php elseif ( $is_saved && $piwigo_album_id > 0 ) : ?>
+										<?php
+										$clear_cache_url = wp_nonce_url(
+											admin_url( 'admin-post.php?action=dame_clear_event_piwigo_cache&event_id=' . $post->ID ),
+											'dame_clear_event_piwigo_cache_' . $post->ID
+										);
+										?>
+										<a href="<?php echo esc_url( $clear_cache_url ); ?>" class="button button-secondary">
+											<?php esc_html_e( 'Rafraîchir le cache photos', 'dame' ); ?>
+										</a>
+									<?php endif; ?>
+								</div>
+								<?php if ( is_array( $piwigo_summary ) ) : ?>
+									<p class="description" style="margin-top: 6px;">
+										<?php if ( (int) $piwigo_summary['nb_images'] > 0 ) : ?>
+											<span style="color: #00a32a; font-weight: 600;">
+												✓
+												<?php
+												echo esc_html(
+													sprintf(
+														/* translators: %d: Number of photos in Piwigo album */
+														__( '%d photo(s) détectée(s) dans cet album.', 'dame' ),
+														(int) $piwigo_summary['nb_images']
+													)
+												);
+												?>
+											</span>
+										<?php else : ?>
+											<span style="color: #d63638; font-weight: 600;">
+												⚠ <?php esc_html_e( 'Album lié mais 0 photo publiée pour le moment.', 'dame' ); ?>
+											</span>
+										<?php endif; ?>
+									</p>
+								<?php endif; ?>
+							</td>
+						</tr>
+					<?php endif; ?>
+
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Article bilan (après-événement)', 'dame' ); ?></th>
+						<td>
+							<?php if ( $recap_post_id > 0 && 'trash' !== get_post_status( $recap_post_id ) ) : ?>
+								<a href="<?php echo esc_url( (string) get_edit_post_link( $recap_post_id ) ); ?>" class="button button-secondary">
+									<?php esc_html_e( 'Modifier l\'article bilan', 'dame' ); ?>
+								</a>
+								<?php if ( 'publish' === get_post_status( $recap_post_id ) ) : ?>
+									<a href="<?php echo esc_url( (string) get_permalink( $recap_post_id ) ); ?>" target="_blank" class="button button-secondary" style="margin-left: 6px;">
+										<?php esc_html_e( 'Voir le bilan ↗', 'dame' ); ?>
+									</a>
+								<?php endif; ?>
+							<?php elseif ( $is_saved ) : ?>
+								<?php
+								$recap_url = wp_nonce_url(
+									admin_url( 'admin-post.php?action=dame_create_event_recap&event_id=' . $post->ID ),
+									'dame_create_event_recap_' . $post->ID
+								);
+								?>
+								<a href="<?php echo esc_url( $recap_url ); ?>" class="button button-secondary">
+									<?php esc_html_e( 'Créer l\'article bilan', 'dame' ); ?>
+								</a>
+								<p class="description">
+									<?php esc_html_e( 'Génère un brouillon WordPress pré-rempli (accroche, bouton événement et visionneuse Piwigo si liée).', 'dame' ); ?>
+								</p>
+							<?php else : ?>
+								<span class="description"><?php esc_html_e( 'Enregistrez d\'abord l\'événement pour générer l\'article bilan.', 'dame' ); ?></span>
+							<?php endif; ?>
+						</td>
+					</tr>
 				</tbody>
 			</table>
 		</div>
@@ -279,5 +390,22 @@ class LifecycleMetabox {
 		$ffe_url        = isset( $_POST['dame_ffe_url'] ) ? esc_url_raw( wp_unslash( (string) $_POST['dame_ffe_url'] ) ) : '';
 		update_post_meta( $post_id, '_dame_ffe_registered', $ffe_registered );
 		update_post_meta( $post_id, '_dame_ffe_url', $ffe_url );
+
+		if ( isset( $_POST['dame_piwigo_album_id'] ) ) {
+			$old_album_id = (int) get_post_meta( $post_id, '_dame_piwigo_album_id', true );
+			$album_id     = absint( $_POST['dame_piwigo_album_id'] );
+			$layout       = isset( $_POST['dame_piwigo_layout'] ) ? sanitize_key( wp_unslash( (string) $_POST['dame_piwigo_layout'] ) ) : 'justified';
+			if ( ! in_array( $layout, array( 'justified', 'viewer' ), true ) ) {
+				$layout = 'justified';
+			}
+
+			update_post_meta( $post_id, '_dame_piwigo_album_id', $album_id );
+			update_post_meta( $post_id, '_dame_piwigo_source', 'piwigo' );
+			update_post_meta( $post_id, '_dame_piwigo_layout', $layout );
+
+			if ( $album_id > 0 && $album_id !== $old_album_id ) {
+				( new PiwigoIntegrationService() )->attach_to_season_album( $album_id, (string) get_the_title( $post_id ) );
+			}
+		}
 	}
 }

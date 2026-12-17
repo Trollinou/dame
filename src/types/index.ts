@@ -10,6 +10,7 @@ export * from './api/pre-inscription';
 export * from './api/benevolat';
 export * from './api/event-preparation';
 export * from './api/featured-events';
+export * from './api/piwigo';
 export * from './api/ticketing';
 export * from './api/tracker';
 export type * from './globals';
