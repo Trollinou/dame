@@ -57,11 +57,11 @@ public function get_canonical_url( int $event_id ): string
 // et get_post_status( $linked_page_id ) === 'publish' ; sinon get_permalink( $event_id ).
 ```
 
-Toutes les surfaces (calendrier `[dame_agenda]`, liste `[dame_liste_agenda]`, carrousel bannière WP, carrousel PWA, menu WordPress, `Menu_PWA`, page « Stages et Tournois », brouillon de mailing) utilisent systématiquement cette URL canonique afin que tout clic mène directement vers le point d'entrée unique de l'événement.
+Toutes les surfaces (calendrier `[dame_agenda]`, liste `[dame_liste_agenda]`, carrousel bannière WP, carrousel PWA, menu WordPress, `Menu_PWA`, page « Stages et Tournois », brouillon de mailing, et le champ REST `linked_agenda` sur le CPT `benevolat` dans `DAME\API\REST\Post_Meta`) utilisent systématiquement cette URL canonique afin que tout clic mène directement vers le point d'entrée unique de l'événement.
 
 ### 2.2 Gabarits / Profils d'Événement paramétrables
 
-Les gabarits sont stockés dans une option WordPress dédiée `dame_event_profiles` enregistrée avec `'autoload' => false` (conformément aux règles de performance WordPress 7.1) et administrables depuis les Réglages DAME.
+Les gabarits sont stockés dans une option WordPress dédiée `dame_event_profiles` enregistrée avec `'autoload' => false` (conformément aux règles de performance WordPress 7.1) et administrables depuis un **nouvel onglet dédié « Agenda »** dans les Réglages DAME (`DAME\Admin\Settings\Tabs\Agenda`, enregistré dans `DAME\Admin\Settings\Main::$tabs`), qui regroupe les gabarits d'événement (`dame_event_profiles`), le mappage des menus dynamiques (`dame_event_menu_settings`) et, lorsque `eg-media` est actif, les liaisons Piwigo / Album annuel de saison.
 
 Chaque gabarit porte les propriétés suivantes :
 
@@ -206,7 +206,7 @@ Un widget intitulé **« Prochains événements majeurs à préparer »** consom
 
 ### 4.4 Équivalent dans l'Accueil Administrateur de la PWA (`dame-pwa`)
 
-La page d'accueil administrateur de la PWA intègre un widget pense-bête en **lecture seule** positionné **juste en dessous de la section « Anniversaires à venir »** (masqué automatiquement si aucun événement n'est retourné).
+La page d'accueil administrateur de la PWA intègre un widget pense-bête en **lecture seule** positionné **juste en dessous de la section « Prochains Anniversaires »** (masqué automatiquement si aucun événement n'est retourné).
 
 #### Endpoint REST dédié (`GET /wp-json/dame/v1/events/preparation-dashboard`)
 
@@ -389,11 +389,14 @@ export interface DameFeaturedEventsResponse {
 
 #### Comportement côté PWA Mobile
 
-- Un composant dédié (`FeaturedEventsBanner`) est monté **en tout premier élément de la page d'accueil de la PWA**, au-dessus des listes d'articles, d'événements et d'appels à bénévoles.
+- Un composant dédié (`FeaturedEventsBanner`) est monté **juste en dessous de la carte « Préinscription Saison »** dans `PublicHomePage.vue` (afin de ne pas repousser les inscriptions de rentrée ; pour les adhérents déjà inscrits, la carte étant masquée, la bannière apparaît en tête), au-dessus des listes d'articles, d'événements et d'appels à bénévoles.
 - Si `items.length === 0`, le composant ne rend rien (`null`).
 - Si `items.length === 1`, bannière paysage cliquable unique.
 - Si `items.length >= 2`, carrousel tactile (swipe horizontal + indicateurs de pages).
-- Au clic sur la bannière : navigation native intra-PWA vers la vue Page (`target_type === 'wp_page'`) ou Détail Événement (`target_type === 'agenda_event'`) grâce à `target_post_id` (avec fallback vers `target_url` si la page est externe ou multilingue hors PWA).
+- Au clic sur la bannière : navigation responsive intra-PWA alignée sur `useIsTabletLandscape` :
+  - `target_type === 'wp_page'` → `/page/:id` (`GenericPage`) ;
+  - `target_type === 'agenda_event'` → `/agenda/:id` (`AgendaDetail`) sur mobile, ou `/tabs/agenda?tab=agenda&id=:id` en desktop *split-view* ;
+  - fallback vers `target_url` si la page est externe ou multilingue hors PWA.
 
 ---
 
@@ -410,7 +413,7 @@ Un événement est considéré comme **actif dans les menus de navigation** si e
 
 ### 6.2 Injection dynamique dans le menu WordPress
 
-- Dans les réglages DAME (onglet Agenda / Menus), l'administrateur désigne l'ID (ou le titre/slug) de l'élément de menu parent cible (ex. « Événements et Compétitions » ou le sous-item « Stages et Tournois »).
+- Dans le nouvel onglet dédié **« Agenda »** des réglages DAME (`DAME\Admin\Settings\Tabs\Agenda`), l'administrateur désigne l'ID (ou le titre/slug) de l'élément de menu parent cible (ex. « Événements et Compétitions » ou le sous-item « Stages et Tournois »).
 - Un filtre sur `wp_nav_menu_objects` (côté front-end) insère dynamiquement des objets `WP_Post`-like virtuels (`menu_item_parent = $target_parent_menu_item_id`), triés par `_dame_start_date ASC`, pointant vers `EventResolver::get_canonical_url( $event_id )`.
 - Aucune écriture en base de données dans `wp_posts` (`nav_menu_item`) : le menu reste propre, sans résidus ni doublons, et se met à jour instantanément via le cache `dame_agenda`.
 
@@ -427,6 +430,9 @@ Un événement est considéré comme **actif dans les menus de navigation** si e
   - `url`: URL canonique ;
   - `is_dynamic`: `true`.
 - **Déduplication par `object_id`** : si un événement ou sa Page liée a exceptionnellement été ajouté à la main dans `Menu_PWA`, il n'est pas dupliqué.
+- **Pré-chargement et routage côté `dame-pwa`** (`stores/tournament.ts` et `TournamentPage.vue`) :
+  - `useTournamentStore` doit **exclure `object_type === 'dame_agenda'` du pré-chargement proactif `fetchPage(item.object_id)`** (évitant les requêtes `404` en arrière-plan vers `/wp/v2/pages/:id`), tout en conservant le pré-chargement différentiel pour les pages WordPress liées (`object_type === 'page'`).
+  - `TournamentPage.vue` (`goToPage()`) route au clic les items `dame_agenda` vers `/agenda/:id` (ou `/tabs/agenda?tab=agenda&id=:id` en desktop *split-view*), en laissant `AgendaDetailPage.vue` / `useAgendaStore` charger la fiche.
 
 ### 6.4 Page Hub « Stages et Tournois » (`[dame_tournaments_hub]` / Bloc `dame/tournaments-hub`)
 
@@ -445,7 +451,7 @@ Remplace la mise à jour manuelle des liens sur la page « Stages et Tournois »
 
 ### 7.1 Synchronisation automatique des URLs (`Synchronizer`)
 
-Lors de l'exécution de `DAME\Services\HelloAsso\Synchronizer::sync_campaigns()`, les champs `url`, `widgetButtonUrl`, `widgetFullUrl` et `state` retournés par l'API HelloAsso v5 sont systématiquement persistés dans `{$wpdb->prefix}dame_ha_campaigns` (via la liste blanche étendue de `TicketingRepository`). La méthode `sync_campaigns()` doit être complétée pour **paginer l'ensemble des formulaires** via `continuationToken` / boucle de pages (elle est actuellement limitée à `pageIndex = 1`, `pageSize = 50`).
+Lors de l'exécution de `DAME\Services\HelloAsso\Synchronizer::sync_campaigns()`, les champs `url`, `widgetButtonUrl`, `widgetFullUrl` et `state` retournés par l'API HelloAsso v5 sont systématiquement persistés dans `{$wpdb->prefix}dame_ha_campaigns` (via la liste blanche étendue de `TicketingRepository`). La méthode `sync_campaigns()` doit être complétée pour **paginer l'ensemble des formulaires** (elle est actuellement limitée à `pageIndex = 1`, `pageSize = 50`) en réutilisant le pattern d'**exclusion mutuelle stricte entre `continuationToken` et `pageIndex`** déjà implémenté dans `Synchronizer::sync_campaign_items()` (ne jamais envoyer `pageIndex` lorsqu'un `continuationToken` est fourni).
 
 Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessible directement depuis la metabox `TicketingMetabox` de l'événement (en plus de la page Billetterie et du cron) pour lier une campagne nouvellement créée sans quitter la fiche.
 
@@ -472,7 +478,7 @@ Un bouton **« Rafraîchir les campagnes HelloAsso »** est également accessibl
    - La création initiale de ce brouillon inhibe temporairement `BenevolatArticleSync` (afin de ne pas générer un article `post` brouillon vide avant la saisie des créneaux) ; `BenevolatArticleSync::sync()` s'exécute ensuite normalement lors de l'enregistrement/publication par l'utilisateur.
    - Redirection directe vers l'écran d'édition du `benevolat` pour définir les créneaux horaires (buvette, crêpes, installation...) et publier.
 2. **Masquage automatique post-événement** :
-   - Dans `CPT\Agenda::display_event_details()`, dans `DAME\Blocks\Manager::get_agenda_binding_value()` (`has_benevolat`, `benevolat_url`) et dans les endpoints REST PWA, l'encadré d'appel à bénévoles est **automatiquement masqué dès J+1** (`today > end_date`).
+   - Dans `CPT\Agenda::display_event_details()`, dans `DAME\Blocks\Manager::get_agenda_binding_value()` (`has_benevolat`, `benevolat_url`), dans le champ REST `linked_benevolat` (`DAME\API\REST\Post_Meta`), dans les endpoints REST PWA, ainsi que pour le **badge « 🤝 Appel à bénévoles » dans le shortcode `[dame_agenda]`**, l'appel à bénévoles est **automatiquement masqué dès J+1** (`today > end_date`) — les événements passés restent bien affichés dans le calendrier `[dame_agenda]`, seul le badge bénévolat est masqué ; `[dame_liste_agenda]` ne listant déjà que les événements à venir.
 
 ### 8.2 Promotion Mailing : préparation du brouillon en 1 clic
 
@@ -496,17 +502,17 @@ Sur le même modèle que l'intégration `eg_backup_registered_locations`, `eg-me
 - **Façade Piwigo & cache ciblé** :
   - `eg_media_get_piwigo_albums` / `EG_MEDIA\Services\Piwigo::get_albums( bool $force_refresh = false )` ;
   - **`EG_MEDIA\Services\Piwigo::get_album_summary( int $album_id ): ?array`** (filtre `eg_media_get_album_summary`) retournant `{ id, name, nb_images, cover_url }` : utilisé par la **checklist DAME** pour afficher *« ✓ Album Piwigo lié (N photos) »* ou une alerte *« ⚠ Album lié mais 0 photo »*, et par le hub **« Stages et Tournois (Passés) »** pour afficher vignette et compteur ;
-  - **`EG_MEDIA\Services\Piwigo::clear_album_cache( int $album_id ): void`** (action `eg_media_clear_album_cache`) : permet de purger instantanément le cache transient d'1 heure d'un album pendant ou juste après l'événement via un bouton **« Rafraîchir le cache photos »** sur la fiche événement.
+  - **`EG_MEDIA\Services\Piwigo::clear_album_cache( int $album_id ): void`** (déjà implémentée — purge `eg_media_piwigo_album_imgs_v2_{id}` et émet `eg_media_piwigo_album_cache_cleared`) : exposer en complément le hook entrant `eg_media_clear_album_cache` pour permettre de purger instantanément le cache transient d'1 heure d'un album pendant ou juste après l'événement via un bouton **« Rafraîchir le cache photos »** sur la fiche événement.
 
 #### Sélecteur, Création d'album en 1 clic & Album annuel de saison
 
 1. **Sélecteur d'album Piwigo & affichage sur `dame_agenda`** : dans la metabox Médias / Après-événement de `dame_agenda`, un sélecteur liste les albums Piwigo disponibles (avec bouton rafraîchir) et le mode d'affichage (`justified` par défaut ou `viewer`). Dès que `_dame_piwigo_album_id > 0`, `CPT\Agenda::display_event_details()` rend automatiquement la section **« Photos de l'événement »** via `Viewer::render_programmatic()`.
 2. **Création d'album Piwigo en 1 clic (`pwg.categories.add`)** :
-   - `EG_MEDIA\Services\Piwigo` ajoute la méthode **`create_album( string $name, ?int $parent_id = null ): int|\WP_Error`** appelant l'API Piwigo `pwg.categories.add` (avec invalidation du cache de liste d'albums).
-   - Depuis la fiche `dame_agenda` (si `_dame_piwigo_album_id === 0`), un bouton **« Créer l'album Piwigo »** crée directement l'album sous l'album parent Piwigo de la saison configuré dans les réglages DAME et enregistre `_dame_piwigo_album_id`.
+   - `EG_MEDIA\Services\Piwigo` ajoute la méthode **`create_album( string $name, ?int $parent_id = null ): int|\WP_Error`** appelant l'API Piwigo `pwg.categories.add` via `Piwigo::make_request()` (déjà en `POST` via `wp_safe_remote_post` avec l'en-tête `X-PIWIGO-API: key:secret`, nécessitant des droits d'écriture côté clé API Piwigo, avec invalidation du cache de liste d'albums).
+   - Depuis la fiche `dame_agenda` (si `_dame_piwigo_album_id === 0`), un bouton **« Créer l'album Piwigo »** crée directement l'album sous l'album parent Piwigo de la saison configuré dans l'onglet Réglages « Agenda » (conditionnel à `eg-media`) et enregistre `_dame_piwigo_album_id`. **En cas d'échec** (droits API insuffisants ou Piwigo indisponible), une notice admin explicite est affichée sans bloquer et le sélecteur d'album manuel reste disponible.
 3. **Rattachement automatique à l'Album WordPress de saison (`eg_media_album`)** :
-   - `eg-media` expose **`AlbumService::attach_piwigo_gallery( int $eg_album_post_id, int $piwigo_id ): bool`** (et l'action `eg_media_attach_piwigo_to_album`) ajoutant de façon idempotente la galerie Piwigo à un CPT `eg_media_album`.
-   - Dès qu'un album Piwigo est créé ou lié sur un événement DAME, celui-ci est automatiquement rattaché à l'Album annuel `eg_media_album` de la saison correspondante (configuré dans les réglages DAME), évitant tout oubli dans la page rétrospective de la saison.
+   - `eg-media` crée le service **`EG_MEDIA\Services\AlbumService::attach_piwigo_gallery( int $eg_album_post_id, int $piwigo_id, string $album_name = '', string $image_sort = 'date_asc' ): bool`** (et l'action `eg_media_attach_piwigo_to_album`) ajoutant de façon idempotente (déduplication sur `(type, id)`) la galerie Piwigo à un CPT `eg_media_album` dans la post meta JSON `_eg_media_album_items` selon son schéma réel `[{ type: 'piwigo', id: int, name: string, image_sort: 'date_asc' }]` (avec nom par défaut issu de l'album Piwigo ou du titre de l'événement).
+   - Dès qu'un album Piwigo est créé ou lié sur un événement DAME, celui-ci est automatiquement rattaché à l'Album annuel `eg_media_album` de la saison correspondante (également configuré dans l'onglet Réglages « Agenda »), évitant tout oubli dans la page rétrospective de la saison.
 
 #### Endpoint REST public pour la PWA Mobile (`[eg-media]` + `[dame-pwa]`)
 
@@ -543,7 +549,7 @@ Lorsque l'événement approche de sa fin ou est terminé, le bouton **« Créer 
 | **Assets & Interactivity API** | Le carrousel `[dame_featured_events]` / bloc `dame/featured-events` est compilé en Script Module ESM dans `assets/js/modules/featured-events.js` (externalisant `@wordpress/interactivity`), enregistré via `wp_register_script_module()`, et chargé **uniquement** lorsqu'au moins une bannière est rendue. Côté `eg-media`, `eg_media_should_enqueue_viewer` assure le préchargement dès `<head>` sur `is_singular('dame_agenda')`. |
 | **Safari / WebKit & Web Vitals** | Aucun `backdrop-filter: blur(...)` (notamment sur le Bottom Sheet de filtres PWA, qui utilise `overscroll-behavior: contain` sans `overflow: hidden` sur `body`) ; `content-visibility: auto; contain-intrinsic-size: ...;` appliqué sur les grilles de cartes du hub `[dame_tournaments_hub]`. |
 | **Frontière multi-dépôts (`dame` / `dame-pwa` / `eg-media`)** | Dépôt **`dame`** : les contrats `DameFeaturedEventItem` (`src/types/api/featured-events.ts`), `EventPreparationSummary` (`src/types/api/event-preparation.ts`) et les champs étendus du menu PWA vivent dans `src/types/api/` (ré-exportés par `src/types/index.ts`) sans aucune dépendance WordPress ni DOM.<br/>Dépôt **`dame-pwa`** : les vues et composants Ionic/Vue résident dans `dame-pwa/pwa/src/` (`DataTableToolbar.vue`, `EventsPage.vue`, `FeaturedEventsBanner`, widget Tableau de bord, galerie Piwigo native).<br/>Dépôt **`eg-media`** : façade publique/hooks (`eg_media_should_enqueue_viewer`, `Viewer::render_programmatic()`, `get_album_summary()`, `clear_album_cache()`, `create_album()`, `AlbumService::attach_piwigo_gallery()`) et route REST publique `/eg-media/v1/public/piwigo/albums/{id}/images`. |
-| **Gouvernance `AGENTS.md` & Versioning** | L'ajout des 3 nouveaux shortcodes/blocs (`dame_featured_events`, `dame_tournaments_hub`, `dame_event_registration`) implique la mise à jour du périmètre d'exhaustivité des shortcodes dans `dame/AGENTS.md` (passage de 6 à 9) et l'intégration des nouveaux `block.json` dans `scripts/version-sync.cjs`. |
+| **Gouvernance `AGENTS.md` & Versioning** | L'ajout des 3 nouveaux shortcodes/blocs (`dame_featured_events`, `dame_tournaments_hub`, `dame_event_registration`) implique la mise à jour du périmètre d'exhaustivité des shortcodes dans `dame/AGENTS.md` (passage de 6 à 9) ; `scripts/version-sync.cjs` découvre déjà récursivement tous les `block.json` du dépôt (`findBlockJsonFiles()`). |
 
 ---
 
@@ -552,19 +558,19 @@ Lorsque l'événement approche de sa fin ou est terminé, le bouton **« Créer 
 Pour sécuriser le déploiement sans régression sur l'existant, l'implémentation est découpée en 4 lots autonomes (avec étiquetage du dépôt concerné : **`[dame]`** vs **`[dame-pwa]`**) :
 
 1. **Lot 1 — Socle Données, Gabarits, Page Vitrine Hybride & HelloAsso Automatique `[dame]`**
-   - Création de l'option `dame_event_profiles` + interface d'administration des gabarits dans les Réglages DAME.
-   - Enregistrement des nouvelles Post Meta sur `dame_agenda`, mise à jour du schéma `dame_ha_campaigns` (`Upgrader`) + pagination complète de `Synchronizer::sync_campaigns()` + extension de la liste blanche `TicketingRepository`.
-   - Service `EventResolver` appliqué à toutes les surfaces (y compris `[dame_agenda]` et `[dame_liste_agenda]`), sélecteur Page WP liée, injection automatique du bouton HelloAsso dans `CPT\Agenda::display_event_details()` (avec garde `has_shortcode()`), branchement de `registration_url` dans `Blocks\Manager`, création de `[dame_event_registration]`, et masquage automatique de l'appel à bénévoles à J+1.
+   - Création de l'option `dame_event_profiles` + création du nouvel onglet Réglages « Agenda » (`DAME\Admin\Settings\Tabs\Agenda`, déclaré dans `DAME\Admin\Settings\Main::$tabs`) pour administrer les gabarits.
+   - Enregistrement des nouvelles Post Meta sur `dame_agenda`, mise à jour du schéma `dame_ha_campaigns` (`Upgrader`) + pagination complète de `Synchronizer::sync_campaigns()` (avec exclusion mutuelle `continuationToken`/`pageIndex`) + extension de la liste blanche `TicketingRepository`.
+   - Service `EventResolver` appliqué à toutes les surfaces (y compris `[dame_agenda]`, `[dame_liste_agenda]` et le champ REST `linked_agenda` sur `benevolat`), sélecteur Page WP liée, injection automatique du bouton HelloAsso dans `CPT\Agenda::display_event_details()` (avec garde `has_shortcode()`), branchement de `registration_url` dans `Blocks\Manager`, création de `[dame_event_registration]`, et masquage automatique de l'appel à bénévoles à J+1 (y compris du badge bénévolat sur événements passés dans `[dame_agenda]`, tout en conservant les événements dans le calendrier).
 
 2. **Lot 2 — Mise en Avant Automatique & Menus Dynamiques `[dame]` + `[dame-pwa]`**
    - **`[dame]`** : `FeaturedEventService` avec cache `dame_agenda`, shortcode `[dame_featured_events]` + bloc `dame/featured-events`, endpoint REST `GET /dame/v1/featured-events`, contrat TypeScript `src/types/api/featured-events.ts`, injection dynamique dans le menu WordPress (`wp_nav_menu_objects`), extension de `/dame/v1/pwa-menu` (IDs négatifs + opt-in `?include_agenda_items=1`), hub `[dame_tournaments_hub]` / bloc `dame/tournaments-hub`.
-   - **`[dame-pwa]`** : composant carrousel `FeaturedEventsBanner` tout en haut de `PublicHomePage.vue`, appel `/dame/v1/pwa-menu?include_agenda_items=1` et routage des items `dame_agenda` vers `/agenda/:id`.
+   - **`[dame-pwa]`** : composant carrousel `FeaturedEventsBanner` monté juste sous la carte *Préinscription Saison* dans `PublicHomePage.vue` avec navigation responsive (`wp_page` → `/page/:id`, `agenda_event` → `/agenda/:id` ou desktop *split-view* `/tabs/agenda?tab=agenda&id=:id`), appel `/dame/v1/pwa-menu?include_agenda_items=1`, exclusion de `object_type === 'dame_agenda'` du pré-chargement `fetchPage()` dans `stores/tournament.ts`, et routage des items `dame_agenda` dans `TournamentPage.vue`.
 
 3. **Lot 3 — Checklist Anti-Oubli, Actions 1-Clic & Tableaux de Bord `[dame]` + `[dame-pwa]`**
    - **`[dame]`** : calculateur de checklist (`ChecklistEvaluator`), metabox « Cycle de vie & Checklist » avec toggles `N/A`, colonne « Préparation » dans `ListTables\Agenda`, actions 1 clic (appel bénévoles sans synchro article prématurée, brouillon promo Mailing avec redirection vers l'éditeur puis suivi dans `Mailing\Processor`), service `PreparationDashboardService`, widget Tableau de bord WordPress, endpoint REST `GET /dame/v1/events/preparation-dashboard`, champ conditionnel `preparation_summary` sur `/wp/v2/agenda`, contrat TypeScript `src/types/api/event-preparation.ts`.
-   - **`[dame-pwa]`** : widget pense-bête sous « Anniversaires à venir » dans `views/admin/HomePage.vue`, refonte responsive transverse de `DataTableToolbar.vue` (uniformisation sur `EventsPage`, `MembersPage`, `ContactsPage`, `HelloAssoPage` et `MessagesPage` : barre mobile `[Recherche | Filtres (N) | ⬇ CSV]` + ligne fine rapide/puces actives + Bottom Sheet `IonModal`), filtres Événements (colonnes masquées `period` « À venir » par défaut, `category`, `tracked`), mini-badge en liste et bloc lecture seule « Avancement de la préparation » sur `AdminAgendaDetailPage.vue` (sans lien `wp-admin`).
+   - **`[dame-pwa]`** : widget pense-bête sous « Prochains Anniversaires » dans `views/admin/HomePage.vue`, refonte responsive transverse de `DataTableToolbar.vue` (uniformisation sur `EventsPage`, `MembersPage`, `ContactsPage`, `HelloAssoPage` et `MessagesPage` : barre mobile `[Recherche | Filtres (N) | ⬇ CSV]` + ligne fine rapide/puces actives + Bottom Sheet `IonModal`), filtres Événements (colonnes masquées `period` « À venir » par défaut, `category`, `tracked`), mini-badge en liste et bloc lecture seule « Avancement de la préparation » sur `AdminAgendaDetailPage.vue` (sans lien `wp-admin`).
 
 4. **Lot 4 — Après-Événement : Intégration `eg-media` (Piwigo) & Article Bilan `[eg-media]` + `[dame]` + `[dame-pwa]`**
-   - **`[eg-media]`** : façade publique et hooks (`eg_media_should_enqueue_viewer`, `Viewer::render_programmatic()`, `eg_media_get_piwigo_albums`), `Piwigo::get_album_summary()`, `Piwigo::clear_album_cache()`, `Piwigo::create_album()` (`pwg.categories.add`), `AlbumService::attach_piwigo_gallery()` et route REST publique `GET /wp-json/eg-media/v1/public/piwigo/albums/{id}/images`.
-   - **`[dame]`** : sélecteur et création 1-clic d'album Piwigo (sous l'album parent de saison), rattachement automatique à l'album annuel `eg_media_album`, préchargement des assets + rendu programmatique sur `dame_agenda`, affichage du compteur / alerte « 0 photo » et bouton de purge cache dans la checklist, et action 1-clic « Créer l'article bilan » générant le brouillon pré-rempli avec le bloc `eg-media/viewer`.
+   - **`[eg-media]`** : façade publique et hooks (`eg_media_should_enqueue_viewer`, `Viewer::render_programmatic()`, `eg_media_get_piwigo_albums`), `Piwigo::get_album_summary()`, exposition du hook entrant `eg_media_clear_album_cache` sur `Piwigo::clear_album_cache()` existant, `Piwigo::create_album()` (`pwg.categories.add` avec gestion d'erreur non bloquante), création de `AlbumService::attach_piwigo_gallery()` respectant le schéma JSON `_eg_media_album_items` (`{ type: 'piwigo', id, name, image_sort: 'date_asc' }`) et route REST publique `GET /wp-json/eg-media/v1/public/piwigo/albums/{id}/images`.
+   - **`[dame]`** : paramétrage de l'album parent Piwigo et de l'album annuel de saison dans l'onglet Réglages « Agenda », sélecteur et création 1-clic d'album Piwigo (repli gracieux vers le sélecteur manuel si Piwigo échoue), rattachement automatique à l'album annuel `eg_media_album`, préchargement des assets + rendu programmatique sur `dame_agenda`, affichage du compteur / alerte « 0 photo » et bouton de purge cache dans la checklist, et action 1-clic « Créer l'article bilan » générant le brouillon pré-rempli avec le bloc `eg-media/viewer`.
    - **`[dame-pwa]`** : consommation de `/eg-media/v1/public/piwigo/albums/{id}/images` pour l'affichage natif de la galerie photos dans les fiches événement (`AgendaDetailPage.vue`) et articles bilan (`NewsDetailPage.vue`).
