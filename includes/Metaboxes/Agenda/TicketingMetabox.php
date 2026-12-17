@@ -44,18 +44,27 @@ class TicketingMetabox {
 
 		$linked_campaign_id = (int) get_post_meta( $post->ID, '_dame_linked_ha_campaign_id', true );
 		$all_campaigns      = $this->repository->get_all_campaigns();
+		$refresh_url        = wp_nonce_url(
+			admin_url( 'admin-post.php?action=dame_refresh_ha_campaigns&event_id=' . $post->ID ),
+			'dame_refresh_ha_campaigns_' . $post->ID
+		);
 		?>
 		<div class="dame-agenda-ticketing-wrapper">
 			<p>
 				<label for="dame_linked_ha_campaign_id"><strong><?php esc_html_e( 'Campagne HelloAsso / Billetterie liée :', 'dame' ); ?></strong></label><br>
-				<select name="dame_linked_ha_campaign_id" id="dame_linked_ha_campaign_id" style="width: 100%; max-width: 400px; margin-top: 5px;">
-					<option value="0"><?php esc_html_e( '-- Aucune billetterie liée --', 'dame' ); ?></option>
-					<?php foreach ( $all_campaigns as $camp ) : ?>
-						<option value="<?php echo esc_attr( (string) $camp['id'] ); ?>" <?php selected( (int) $camp['id'], $linked_campaign_id ); ?>>
-							<?php echo esc_html( (string) $camp['title'] . ' (' . (string) $camp['form_type'] . ')' ); ?>
-						</option>
-					<?php endforeach; ?>
-				</select>
+				<span style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 5px;">
+					<select name="dame_linked_ha_campaign_id" id="dame_linked_ha_campaign_id" style="width: 100%; max-width: 400px;">
+						<option value="0"><?php esc_html_e( '-- Aucune billetterie liée --', 'dame' ); ?></option>
+						<?php foreach ( $all_campaigns as $camp ) : ?>
+							<option value="<?php echo esc_attr( (string) $camp['id'] ); ?>" <?php selected( (int) $camp['id'], $linked_campaign_id ); ?>>
+								<?php echo esc_html( (string) $camp['title'] . ' (' . (string) $camp['form_type'] . ')' ); ?>
+							</option>
+						<?php endforeach; ?>
+					</select>
+					<a href="<?php echo esc_url( $refresh_url ); ?>" class="button button-secondary">
+						<?php esc_html_e( 'Rafraîchir les campagnes HelloAsso', 'dame' ); ?>
+					</a>
+				</span>
 			</p>
 
 			<?php if ( $linked_campaign_id > 0 ) : ?>
@@ -64,6 +73,25 @@ class TicketingMetabox {
 				$stats    = $this->repository->get_campaign_stats( $linked_campaign_id );
 				$items    = $this->repository->get_campaign_items( $linked_campaign_id );
 				?>
+				<?php if ( is_array( $campaign ) ) : ?>
+					<?php
+					$ha_state   = (string) ( $campaign['ha_state'] ?? '' );
+					$public_url = (string) ( $campaign['public_url'] ?? '' );
+					?>
+					<p style="margin: 8px 0;">
+						<strong><?php esc_html_e( 'État HelloAsso :', 'dame' ); ?></strong>
+						<?php if ( 'Public' === $ha_state ) : ?>
+							<span style="color: #00a32a; font-weight: 600;">✓ <?php echo esc_html( $ha_state ); ?></span>
+						<?php elseif ( '' !== $ha_state ) : ?>
+							<span style="color: #d63638; font-weight: 600;">⚠ <?php echo esc_html( $ha_state ); ?></span>
+						<?php else : ?>
+							<span class="description"><?php esc_html_e( 'Non synchronisé (cliquez sur Rafraîchir)', 'dame' ); ?></span>
+						<?php endif; ?>
+						<?php if ( '' !== $public_url ) : ?>
+							&nbsp;|&nbsp;<a href="<?php echo esc_url( $public_url ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Voir la page HelloAsso ↗', 'dame' ); ?></a>
+						<?php endif; ?>
+					</p>
+				<?php endif; ?>
 				<hr style="margin: 15px 0;">
 
 				<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">

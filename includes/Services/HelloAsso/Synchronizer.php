@@ -44,6 +44,38 @@ class Synchronizer {
 	}
 
 	/**
+	 * Builds a fallback public HelloAsso campaign URL from organization, form type and slug.
+	 *
+	 * @param string $org_slug  Organization slug.
+	 * @param string $form_type Form type returned by HelloAsso API.
+	 * @param string $form_slug Form slug returned by HelloAsso API.
+	 * @return string
+	 */
+	public static function build_fallback_public_url( string $org_slug, string $form_type, string $form_slug ): string {
+		$clean_org  = trim( $org_slug, '/' );
+		$clean_slug = trim( $form_slug, '/' );
+		if ( '' === $clean_org || '' === $clean_slug ) {
+			return '';
+		}
+
+		$segment = match ( strtolower( $form_type ) ) {
+			'membership'   => 'adhesions',
+			'donation'     => 'formulaires',
+			'crowdfunding' => 'collectes',
+			'shop'         => 'boutiques',
+			'paymentform'  => 'paiements',
+			default        => 'evenements',
+		};
+
+		return sprintf(
+			'https://www.helloasso.com/associations/%s/%s/%s',
+			rawurlencode( $clean_org ),
+			$segment,
+			rawurlencode( $clean_slug )
+		);
+	}
+
+	/**
 	 * Synchronizes all forms/campaigns from HelloAsso for the configured organization.
 	 *
 	 * @return array{success: bool, campaigns_synced: int, message: string}
@@ -58,25 +90,63 @@ class Synchronizer {
 			);
 		}
 
-		$endpoint = sprintf( 'organizations/%s/forms', rawurlencode( $cfg['org_slug'] ) );
-		$response = Client::get(
-			$endpoint,
-			array(
-				'pageIndex' => 1,
-				'pageSize'  => 50,
-			)
-		);
+		$endpoint           = sprintf( 'organizations/%s/forms', rawurlencode( $cfg['org_slug'] ) );
+		$all_forms          = array();
+		$continuation_token = null;
+		$page_index         = 1;
+		$page_size          = 50;
+		$max_pages          = 20;
 
-		if ( is_wp_error( $response ) ) {
-			return array(
-				'success'          => false,
-				'campaigns_synced' => 0,
-				'message'          => $response->get_error_message(),
-			);
-		}
+		do {
+			// Mutually exclusive: when continuationToken is present, pageIndex MUST NOT be sent.
+			if ( ! empty( $continuation_token ) ) {
+				$query_params = array(
+					'pageSize'          => $page_size,
+					'continuationToken' => $continuation_token,
+				);
+			} else {
+				$query_params = array(
+					'pageSize'  => $page_size,
+					'pageIndex' => $page_index,
+				);
+			}
 
-		$forms = $response['data'] ?? array();
-		if ( ! is_array( $forms ) ) {
+			$response = Client::get( $endpoint, $query_params );
+
+			if ( is_wp_error( $response ) ) {
+				if ( empty( $all_forms ) ) {
+					return array(
+						'success'          => false,
+						'campaigns_synced' => 0,
+						'message'          => $response->get_error_message(),
+					);
+				}
+				break;
+			}
+
+			$forms = $response['data'] ?? array();
+			if ( ! is_array( $forms ) || empty( $forms ) ) {
+				break;
+			}
+
+			$all_forms = array_merge( $all_forms, $forms );
+
+			$pagination         = is_array( $response['pagination'] ?? null ) ? $response['pagination'] : array();
+			$continuation_token = ! empty( $pagination['continuationToken'] ) ? (string) $pagination['continuationToken'] : null;
+			$total_pages        = isset( $pagination['totalPages'] ) ? (int) $pagination['totalPages'] : -1;
+
+			++$page_index;
+
+			if ( $total_pages > 0 && $page_index > $total_pages ) {
+				break;
+			}
+
+			if ( count( $forms ) < $page_size ) {
+				break;
+			}
+		} while ( $page_index <= $max_pages );
+
+		if ( empty( $all_forms ) ) {
 			return array(
 				'success'          => true,
 				'campaigns_synced' => 0,
@@ -85,7 +155,11 @@ class Synchronizer {
 		}
 
 		$count = 0;
-		foreach ( $forms as $form ) {
+		foreach ( $all_forms as $form ) {
+			if ( ! is_array( $form ) ) {
+				continue;
+			}
+
 			$slug = (string) ( $form['formSlug'] ?? '' );
 			$type = (string) ( $form['formType'] ?? 'Event' );
 			if ( empty( $slug ) ) {
@@ -97,14 +171,26 @@ class Synchronizer {
 			$start_date = Utils::normalize_iso_datetime( $start_raw );
 			$end_date   = Utils::normalize_iso_datetime( $end_raw );
 
+			$public_url = ! empty( $form['url'] )
+				? (string) $form['url']
+				: self::build_fallback_public_url( $cfg['org_slug'], $type, $slug );
+
+			$widget_button_url = ! empty( $form['widgetButtonUrl'] ) ? (string) $form['widgetButtonUrl'] : null;
+			$widget_full_url   = ! empty( $form['widgetFullUrl'] ) ? (string) $form['widgetFullUrl'] : null;
+			$ha_state          = (string) ( $form['state'] ?? '' );
+
 			$id = $this->repository->get_or_create_campaign(
 				$slug,
 				$type,
 				array(
-					'title'        => (string) ( $form['title'] ?? $slug ),
-					'start_date'   => $start_date,
-					'end_date'     => $end_date,
-					'last_sync_at' => current_time( 'mysql' ),
+					'title'             => (string) ( $form['title'] ?? $slug ),
+					'start_date'        => $start_date,
+					'end_date'          => $end_date,
+					'last_sync_at'      => current_time( 'mysql' ),
+					'public_url'        => $public_url,
+					'widget_button_url' => $widget_button_url,
+					'widget_full_url'   => $widget_full_url,
+					'ha_state'          => $ha_state,
 				)
 			);
 			if ( $id > 0 ) {

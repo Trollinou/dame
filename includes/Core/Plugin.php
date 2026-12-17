@@ -46,6 +46,7 @@ use DAME\Shortcodes\RegistrationForm;
 use DAME\Shortcodes\Agenda as AgendaShortcode;
 use DAME\Shortcodes\Benevolat as BenevolatShortcode;
 use DAME\Shortcodes\Contact as ContactShortcode;
+use DAME\Shortcodes\EventRegistration as EventRegistrationShortcode;
 use DAME\Shortcodes\Newsletter as NewsletterShortcode;
 use DAME\Admin\Assets;
 use DAME\Admin\Pages\ViewAdherent;
@@ -195,6 +196,9 @@ class Plugin {
 
 		$newsletter_shortcode = new NewsletterShortcode();
 		$newsletter_shortcode->init();
+
+		$event_registration_shortcode = new EventRegistrationShortcode();
+		$event_registration_shortcode->init();
 
 		// Initialize Taxonomies (MUST BE GLOBAL, NOT INSIDE is_admin).
 		$season_taxonomy = new Season();

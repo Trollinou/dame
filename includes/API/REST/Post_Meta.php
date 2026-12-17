@@ -251,7 +251,7 @@ class Post_Meta {
 						'start_date' => (string) get_post_meta( $agenda_id, '_dame_start_date', true ),
 						'end_date'   => (string) get_post_meta( $agenda_id, '_dame_end_date', true ),
 						'location'   => (string) get_post_meta( $agenda_id, '_dame_location_name', true ),
-						'url'        => get_permalink( $agenda_id ),
+						'url'        => ( new \DAME\Services\Agenda\EventResolver() )->get_canonical_url( $agenda_id ),
 					);
 				},
 				'schema'       => array(
@@ -375,10 +375,11 @@ class Post_Meta {
 			'linked_benevolat',
 			array(
 				'get_callback' => function ( $post_arr ) {
-					$b_id = (int) get_post_meta( $post_arr['id'], '_dame_linked_benevolat_id', true );
-					if ( ! $b_id || 'publish' !== get_post_status( $b_id ) ) {
+					$agenda_id = (int) $post_arr['id'];
+					if ( ! ( new \DAME\Services\Agenda\EventResolver() )->is_benevolat_visible( $agenda_id ) ) {
 						return null;
 					}
+					$b_id = (int) get_post_meta( $agenda_id, '_dame_linked_benevolat_id', true );
 					return array(
 						'id'        => $b_id,
 						'title'     => get_the_title( $b_id ),
@@ -627,20 +628,20 @@ class Post_Meta {
 	 */
 	private function register_agenda_meta(): void {
 		$fields = array(
-			'_dame_start_date'         => 'string',
-			'_dame_start_time'         => 'string',
-			'_dame_end_date'           => 'string',
-			'_dame_end_time'           => 'string',
-			'_dame_all_day'            => 'integer',
-			'_dame_competition_type'   => 'string',
-			'_dame_competition_level'  => 'string',
-			'_dame_location_name'      => 'string',
-			'_dame_address_1'          => 'string',
-			'_dame_address_2'          => 'string',
-			'_dame_postal_code'        => 'string',
-			'_dame_city'               => 'string',
-			'_dame_latitude'           => 'string',
-			'_dame_longitude'          => 'string',
+			'_dame_start_date'            => 'string',
+			'_dame_start_time'            => 'string',
+			'_dame_end_date'              => 'string',
+			'_dame_end_time'              => 'string',
+			'_dame_all_day'               => 'integer',
+			'_dame_competition_type'      => 'string',
+			'_dame_competition_level'     => 'string',
+			'_dame_location_name'         => 'string',
+			'_dame_address_1'             => 'string',
+			'_dame_address_2'             => 'string',
+			'_dame_postal_code'           => 'string',
+			'_dame_city'                  => 'string',
+			'_dame_latitude'              => 'string',
+			'_dame_longitude'             => 'string',
 			'_dame_distance'              => 'string',
 			'_dame_travel_time'           => 'string',
 			'_dame_agenda_description'    => 'string',
@@ -667,6 +668,120 @@ class Post_Meta {
 				'single'         => true,
 				'type'           => 'array',
 				'auth_callback'  => array( $this, 'auth_callback' ),
+			)
+		);
+
+		$lifecycle_scalars = array(
+			'_dame_event_profile'           => array(
+				'type'    => 'string',
+				'default' => 'standard',
+			),
+			'_dame_linked_landing_page_id'  => array(
+				'type'    => 'integer',
+				'default' => 0,
+			),
+			'_dame_event_ready_for_listing' => array(
+				'type'    => 'boolean',
+				'default' => false,
+			),
+			'_dame_event_banner_id'         => array(
+				'type'    => 'integer',
+				'default' => 0,
+			),
+			'_dame_event_poster_id'         => array(
+				'type'    => 'integer',
+				'default' => 0,
+			),
+			'_dame_featured_enabled'        => array(
+				'type'    => 'boolean',
+				'default' => true,
+			),
+			'_dame_featured_start_date'     => array(
+				'type'    => 'string',
+				'default' => '',
+			),
+			'_dame_featured_end_date'       => array(
+				'type'    => 'string',
+				'default' => '',
+			),
+			'_dame_ffe_registered'          => array(
+				'type'    => 'boolean',
+				'default' => false,
+			),
+			'_dame_ffe_url'                 => array(
+				'type'    => 'string',
+				'default' => '',
+			),
+			'_dame_piwigo_album_id'         => array(
+				'type'    => 'integer',
+				'default' => 0,
+			),
+			'_dame_piwigo_source'           => array(
+				'type'    => 'string',
+				'default' => 'piwigo',
+			),
+			'_dame_piwigo_layout'           => array(
+				'type'    => 'string',
+				'default' => 'justified',
+			),
+			'_dame_linked_recap_post_id'    => array(
+				'type'    => 'integer',
+				'default' => 0,
+			),
+		);
+
+		foreach ( $lifecycle_scalars as $meta_key => $meta_cfg ) {
+			register_post_meta(
+				'dame_agenda',
+				$meta_key,
+				array(
+					'single'        => true,
+					'type'          => $meta_cfg['type'],
+					'default'       => $meta_cfg['default'],
+					'show_in_rest'  => true,
+					'auth_callback' => array( $this, 'auth_callback' ),
+				)
+			);
+		}
+
+		register_post_meta(
+			'dame_agenda',
+			'_dame_promo_message_ids',
+			array(
+				'single'        => true,
+				'type'          => 'array',
+				'default'       => array(),
+				'show_in_rest'  => array(
+					'schema' => array(
+						'type'  => 'array',
+						'items' => array(
+							'type'       => 'object',
+							'properties' => array(
+								'message_id' => array( 'type' => 'integer' ),
+								'created_at' => array( 'type' => 'string' ),
+								'sent_at'    => array( 'type' => array( 'string', 'null' ) ),
+							),
+						),
+					),
+				),
+				'auth_callback' => array( $this, 'auth_callback' ),
+			)
+		);
+
+		register_post_meta(
+			'dame_agenda',
+			'_dame_checklist_skipped_steps',
+			array(
+				'single'        => true,
+				'type'          => 'array',
+				'default'       => array(),
+				'show_in_rest'  => array(
+					'schema' => array(
+						'type'  => 'array',
+						'items' => array( 'type' => 'string' ),
+					),
+				),
+				'auth_callback' => array( $this, 'auth_callback' ),
 			)
 		);
 	}
@@ -720,9 +835,9 @@ class Post_Meta {
 											'start'  => array( 'type' => 'string' ),
 											'end'    => array( 'type' => 'string' ),
 											'needed' => array(
-												'type'        => 'integer',
+												'type'    => 'integer',
 												'description' => __( 'Nombre de bénévoles souhaités.', 'dame' ),
-												'minimum'     => 0,
+												'minimum' => 0,
 											),
 										),
 									),

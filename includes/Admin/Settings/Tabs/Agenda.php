@@ -1,0 +1,365 @@
+<?php
+/**
+ * Agenda Settings Tab.
+ *
+ * @package DAME\Admin\Settings\Tabs
+ */
+
+declare(strict_types=1);
+
+namespace DAME\Admin\Settings\Tabs;
+
+use DAME\Services\Agenda\EventProfileService;
+
+/**
+ * Class Agenda
+ * Manages event lifecycle profiles and future agenda orchestration settings.
+ */
+class Agenda {
+
+	/**
+	 * Event profile service.
+	 *
+	 * @var EventProfileService
+	 */
+	private EventProfileService $profile_service;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param EventProfileService|null $profile_service Optional profile service.
+	 */
+	public function __construct( ?EventProfileService $profile_service = null ) {
+		$this->profile_service = $profile_service ?? new EventProfileService();
+	}
+
+	/**
+	 * Gets the tab label.
+	 *
+	 * @return string
+	 */
+	public function get_label(): string {
+		return __( 'Agenda', 'dame' );
+	}
+
+	/**
+	 * Registers option metadata and admin action handlers.
+	 */
+	public function register(): void {
+		register_setting(
+			'dame_agenda_profiles_group',
+			EventProfileService::OPTION_NAME,
+			array(
+				'type'              => 'array',
+				'sanitize_callback' => array( $this, 'sanitize_profiles_option' ),
+				'default'           => array(),
+				'show_in_rest'      => false,
+				'autoload'          => false,
+			)
+		);
+
+		if ( doing_action( 'admin_init' ) ) {
+			$this->handle_actions();
+		} else {
+			add_action( 'admin_init', array( $this, 'handle_actions' ) );
+		}
+
+		add_action( 'admin_notices', array( $this, 'render_notices' ) );
+	}
+
+	/**
+	 * Sanitize callback for register_setting.
+	 *
+	 * @param mixed $raw_value Raw option value.
+	 * @return array<string, array<string, mixed>>
+	 */
+	public function sanitize_profiles_option( mixed $raw_value ): array {
+		return EventProfileService::sanitize_profiles( $raw_value );
+	}
+
+	/**
+	 * Handles form submissions on the Agenda settings tab.
+	 */
+	public function handle_actions(): void {
+		if ( ! isset( $_POST['dame_agenda_profiles_nonce'] ) ) {
+			return;
+		}
+
+		$nonce = sanitize_text_field( wp_unslash( (string) $_POST['dame_agenda_profiles_nonce'] ) );
+		if ( ! wp_verify_nonce( $nonce, 'dame_agenda_profiles_action' ) ) {
+			return;
+		}
+
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$redirect_url = admin_url( 'options-general.php?page=dame-settings&tab=agenda' );
+
+		if ( isset( $_POST['dame_reset_profiles'] ) ) {
+			$this->profile_service->save_profiles( EventProfileService::get_default_profiles() );
+			wp_safe_redirect( add_query_arg( 'dame_agenda_notice', 'reset', $redirect_url ) );
+			exit;
+		}
+
+		if ( isset( $_POST['dame_delete_profile'] ) ) {
+			$slug_to_delete = sanitize_key( wp_unslash( (string) $_POST['dame_delete_profile'] ) );
+			$profiles       = $this->profile_service->get_profiles();
+			if ( '' !== $slug_to_delete && 'standard' !== $slug_to_delete && isset( $profiles[ $slug_to_delete ] ) ) {
+				unset( $profiles[ $slug_to_delete ] );
+				$this->profile_service->save_profiles( $profiles );
+				wp_safe_redirect( add_query_arg( 'dame_agenda_notice', 'deleted', $redirect_url ) );
+				exit;
+			}
+		}
+
+		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitized in EventProfileService::sanitize_profiles().
+		$raw_profiles = isset( $_POST['dame_event_profiles'] ) && is_array( $_POST['dame_event_profiles'] ) ? wp_unslash( $_POST['dame_event_profiles'] ) : array();
+
+		// Optional new custom profile.
+		$new_slug  = isset( $_POST['dame_new_profile_slug'] ) ? sanitize_key( wp_unslash( (string) $_POST['dame_new_profile_slug'] ) ) : '';
+		$new_label = isset( $_POST['dame_new_profile_label'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['dame_new_profile_label'] ) ) : '';
+		if ( '' !== $new_slug && 'standard' !== $new_slug && ! isset( $raw_profiles[ $new_slug ] ) ) {
+			$raw_profiles[ $new_slug ] = array(
+				'slug'                       => $new_slug,
+				'label'                      => '' !== $new_label ? $new_label : $new_slug,
+				'is_promoted'                => true,
+				'show_in_tournaments_hub'    => true,
+				'preparation_horizon_days'   => 60,
+				'default_banner_days_before' => 21,
+				'menu_grace_days_after'      => 1,
+				'steps'                      => array(),
+			);
+		}
+
+		$this->profile_service->save_profiles( $raw_profiles );
+		wp_safe_redirect( add_query_arg( 'dame_agenda_notice', 'saved', $redirect_url ) );
+		exit;
+	}
+
+	/**
+	 * Displays admin notices for the Agenda settings tab.
+	 */
+	public function render_notices(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only status flag after redirect.
+		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( (string) $_GET['tab'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only status flag after redirect.
+		$notice = isset( $_GET['dame_agenda_notice'] ) ? sanitize_key( wp_unslash( (string) $_GET['dame_agenda_notice'] ) ) : '';
+
+		if ( 'agenda' !== $tab || '' === $notice ) {
+			return;
+		}
+
+		$messages = array(
+			'saved'   => __( 'Profils d\'événement enregistrés.', 'dame' ),
+			'deleted' => __( 'Profil personnalisé supprimé.', 'dame' ),
+			'reset'   => __( 'Profils réinitialisés aux valeurs par défaut.', 'dame' ),
+		);
+
+		if ( isset( $messages[ $notice ] ) ) {
+			echo '<div class="notice notice-success is-dismissible"><p>' . esc_html( $messages[ $notice ] ) . '</p></div>';
+		}
+	}
+
+	/**
+	 * Renders the Agenda settings tab UI.
+	 */
+	public function render(): void {
+		$profiles         = $this->profile_service->get_profiles();
+		$step_definitions = EventProfileService::get_step_definitions();
+		$core_slugs       = array( 'standard', 'stage', 'tournoi_interne', 'tournoi_open', 'festival' );
+		?>
+		<form method="post" action="">
+			<?php wp_nonce_field( 'dame_agenda_profiles_action', 'dame_agenda_profiles_nonce' ); ?>
+
+			<h2><?php esc_html_e( 'Gabarits / Profils de cycle de vie des événements', 'dame' ); ?></h2>
+			<p class="description">
+				<?php esc_html_e( 'Configurez les gabarits disponibles lors de la création d\'un événement dans l\'Agenda (horizon de préparation, bannière automatique, durée de maintien dans les menus et jalons de suivi).', 'dame' ); ?>
+			</p>
+
+			<table class="widefat striped" style="margin-top: 15px;">
+				<thead>
+					<tr>
+						<th style="width: 16%;"><?php esc_html_e( 'Profil', 'dame' ); ?></th>
+						<th style="width: 7%;"><?php esc_html_e( 'Promu', 'dame' ); ?></th>
+						<th style="width: 9%;"><?php esc_html_e( 'Menus / Hub', 'dame' ); ?></th>
+						<th style="width: 9%;"><?php esc_html_e( 'Horizon (J-)', 'dame' ); ?></th>
+						<th style="width: 10%;"><?php esc_html_e( 'Bannière auto (J-)', 'dame' ); ?></th>
+						<th style="width: 9%;"><?php esc_html_e( 'Grâce menu (J+)', 'dame' ); ?></th>
+						<th><?php esc_html_e( 'Étapes actives & jalons (jours)', 'dame' ); ?></th>
+						<th style="width: 7%;"><?php esc_html_e( 'Action', 'dame' ); ?></th>
+					</tr>
+				</thead>
+				<tbody>
+					<?php foreach ( $profiles as $slug => $profile ) : ?>
+						<?php
+						$is_standard = ( 'standard' === $slug );
+						$is_core     = in_array( $slug, $core_slugs, true );
+						$steps       = is_array( $profile['steps'] ?? null ) ? $profile['steps'] : array();
+						$prefix      = 'dame_event_profiles[' . $slug . ']';
+						?>
+						<tr>
+							<td>
+								<input type="hidden" name="<?php echo esc_attr( $prefix . '[slug]' ); ?>" value="<?php echo esc_attr( $slug ); ?>" />
+								<input
+									type="text"
+									class="regular-text"
+									style="width: 100%;"
+									name="<?php echo esc_attr( $prefix . '[label]' ); ?>"
+									value="<?php echo esc_attr( (string) ( $profile['label'] ?? $slug ) ); ?>"
+								/>
+								<code><?php echo esc_html( $slug ); ?></code>
+							</td>
+							<td>
+								<input
+									type="checkbox"
+									name="<?php echo esc_attr( $prefix . '[is_promoted]' ); ?>"
+									value="1"
+									<?php checked( ! empty( $profile['is_promoted'] ) ); ?>
+									<?php disabled( $is_standard ); ?>
+								/>
+							</td>
+							<td>
+								<input
+									type="checkbox"
+									name="<?php echo esc_attr( $prefix . '[show_in_tournaments_hub]' ); ?>"
+									value="1"
+									<?php checked( ! empty( $profile['show_in_tournaments_hub'] ) ); ?>
+									<?php disabled( $is_standard ); ?>
+								/>
+							</td>
+							<td>
+								<input
+									type="number"
+									min="0"
+									max="730"
+									class="small-text"
+									name="<?php echo esc_attr( $prefix . '[preparation_horizon_days]' ); ?>"
+									value="<?php echo esc_attr( (string) (int) ( $profile['preparation_horizon_days'] ?? 0 ) ); ?>"
+									<?php disabled( $is_standard ); ?>
+								/>
+							</td>
+							<td>
+								<input
+									type="number"
+									min="0"
+									max="365"
+									class="small-text"
+									name="<?php echo esc_attr( $prefix . '[default_banner_days_before]' ); ?>"
+									value="<?php echo esc_attr( (string) (int) ( $profile['default_banner_days_before'] ?? 0 ) ); ?>"
+									<?php disabled( $is_standard ); ?>
+								/>
+							</td>
+							<td>
+								<input
+									type="number"
+									min="0"
+									max="60"
+									class="small-text"
+									name="<?php echo esc_attr( $prefix . '[menu_grace_days_after]' ); ?>"
+									value="<?php echo esc_attr( (string) (int) ( $profile['menu_grace_days_after'] ?? 1 ) ); ?>"
+								/>
+							</td>
+							<td>
+								<?php if ( $is_standard ) : ?>
+									<em><?php esc_html_e( 'Aucune checklist (événements courants sans suivi).', 'dame' ); ?></em>
+								<?php else : ?>
+									<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px;">
+										<?php foreach ( $step_definitions as $step_key => $def ) : ?>
+											<?php
+											$step_cfg     = is_array( $steps[ $step_key ] ?? null ) ? $steps[ $step_key ] : array();
+											$offset_field = $def['is_post_event'] ? 'days_after' : 'days_before';
+											$offset_label = $def['is_post_event'] ? 'J+' : 'J-';
+											$offset_val   = (int) ( $step_cfg[ $offset_field ] ?? 0 );
+											$step_prefix  = $prefix . '[steps][' . $step_key . ']';
+											?>
+											<label style="display: flex; align-items: center; gap: 4px; font-size: 12px;">
+												<input
+													type="checkbox"
+													name="<?php echo esc_attr( $step_prefix . '[enabled]' ); ?>"
+													value="1"
+													<?php checked( ! empty( $step_cfg['enabled'] ) ); ?>
+												/>
+												<span><?php echo esc_html( $def['label'] ); ?></span>
+												<span style="margin-left: auto; white-space: nowrap;">
+													<?php echo esc_html( $offset_label ); ?>
+													<input
+														type="number"
+														min="0"
+														max="365"
+														style="width: 52px;"
+														name="<?php echo esc_attr( $step_prefix . '[' . $offset_field . ']' ); ?>"
+														value="<?php echo esc_attr( (string) $offset_val ); ?>"
+													/>
+												</span>
+											</label>
+										<?php endforeach; ?>
+									</div>
+								<?php endif; ?>
+							</td>
+							<td>
+								<?php if ( ! $is_core ) : ?>
+									<button
+										type="submit"
+										name="dame_delete_profile"
+										value="<?php echo esc_attr( $slug ); ?>"
+										class="button button-link-delete"
+									>
+										<?php esc_html_e( 'Supprimer', 'dame' ); ?>
+									</button>
+								<?php else : ?>
+									<span class="description"><?php esc_html_e( 'Natif', 'dame' ); ?></span>
+								<?php endif; ?>
+							</td>
+						</tr>
+					<?php endforeach; ?>
+				</tbody>
+			</table>
+
+			<h3 style="margin-top: 24px;"><?php esc_html_e( 'Ajouter un profil personnalisé', 'dame' ); ?></h3>
+			<table class="form-table" role="presentation">
+				<tbody>
+					<tr>
+						<th scope="row"><label for="dame_new_profile_slug"><?php esc_html_e( 'Identifiant technique (slug)', 'dame' ); ?></label></th>
+						<td>
+							<input type="text" id="dame_new_profile_slug" name="dame_new_profile_slug" class="regular-text" placeholder="ex: simultanee" pattern="[a-z0-9_-]*" />
+							<p class="description"><?php esc_html_e( 'Lettres minuscules, chiffres et tirets/underscores uniquement.', 'dame' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="dame_new_profile_label"><?php esc_html_e( 'Libellé affiché', 'dame' ); ?></label></th>
+						<td>
+							<input type="text" id="dame_new_profile_label" name="dame_new_profile_label" class="regular-text" placeholder="ex: Simultanée / Animation" />
+						</td>
+					</tr>
+				</tbody>
+			</table>
+
+			<p class="submit" style="display: flex; gap: 12px; align-items: center;">
+				<?php submit_button( __( 'Enregistrer les profils', 'dame' ), 'primary', 'submit', false ); ?>
+				<button
+					type="submit"
+					name="dame_reset_profiles"
+					value="1"
+					class="button button-secondary"
+					onclick="return confirm('<?php echo esc_js( __( 'Réinitialiser tous les gabarits aux valeurs par défaut ?', 'dame' ) ); ?>');"
+				>
+					<?php esc_html_e( 'Réinitialiser par défaut', 'dame' ); ?>
+				</button>
+			</p>
+		</form>
+		<?php
+	}
+
+	/**
+	 * Keeps compatibility with Settings\Main::sanitize_options().
+	 *
+	 * @param array<string, mixed> $input            New input.
+	 * @param array<string, mixed> $existing_options Existing options.
+	 * @return array<string, mixed>
+	 */
+	public function sanitize( array $input, array $existing_options ): array {
+		unset( $input );
+		return $existing_options;
+	}
+}

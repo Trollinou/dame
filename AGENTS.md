@@ -32,7 +32,7 @@
   - Blocs hybrides déclarés avec `block.json` (catégorie `dame`, `viewScriptModule`) dans `blocks/`.
   - Sources Block Bindings déclarées dans `DAME\Blocks\Manager` avec `show_in_rest => true` pour supporter l'édition directe dans le canevas de l'éditeur.
   - Déclaration formelle des modèles FSE via `register_block_template()`.
-- **Exhaustivité des Shortcodes** : Toute évolution transverse doit couvrir l'intégralité des 6 shortcodes (`dame_agenda`, `dame_liste_agenda`, `dame_fiche_inscription`, `dame_contact`, `dame_newsletter`, `dame_benevolat`).
+- **Exhaustivité des Shortcodes** : Toute évolution transverse doit couvrir l'intégralité des 7 shortcodes (`dame_agenda`, `dame_liste_agenda`, `dame_fiche_inscription`, `dame_contact`, `dame_newsletter`, `dame_benevolat`, `dame_event_registration`).
 - **Gestion Fine des Assets & Performance (WordPress 7.1)** :
   - **Séparation Stricte Enregistrement vs Mise en file d'attente** : Toujours pré-enregistrer les styles, scripts et script modules via `wp_register_style()`, `wp_register_script()` et `wp_register_script_module()` avant tout appel à `wp_enqueue_*()`. Interdiction formelle d'appeler `wp_enqueue_*()` de manière inconditionnelle ou globale sur les hooks `wp_enqueue_scripts` ou `admin_enqueue_scripts`.
   - **Stratégie de Chargement Différée (`defer`)** : Utiliser impérativement le tableau d'arguments `array( 'strategy' => 'defer', 'in_footer' => true )` en 5ᵉ paramètre de `wp_register_script()` / `wp_enqueue_script()`. L'ancien booléen `$in_footer = true` est formellement interdit.

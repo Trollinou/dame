@@ -14,7 +14,9 @@ use DAME\Shortcodes\Agenda as AgendaShortcode;
 use DAME\Shortcodes\Newsletter as NewsletterShortcode;
 use DAME\Shortcodes\Benevolat as BenevolatShortcode;
 use DAME\Shortcodes\Contact as ContactShortcode;
+use DAME\Shortcodes\EventRegistration as EventRegistrationShortcode;
 use DAME\Shortcodes\RegistrationForm as RegistrationShortcode;
+use DAME\Services\Agenda\EventResolver;
 
 /**
  * Class Manager
@@ -88,11 +90,12 @@ class Manager {
 		}
 
 		$blocks = array(
-			'agenda'       => array( $this, 'render_agenda_block' ),
-			'newsletter'   => array( $this, 'render_newsletter_block' ),
-			'benevolat'    => array( $this, 'render_benevolat_block' ),
-			'contact'      => array( $this, 'render_contact_block' ),
-			'registration' => array( $this, 'render_registration_block' ),
+			'agenda'             => array( $this, 'render_agenda_block' ),
+			'newsletter'         => array( $this, 'render_newsletter_block' ),
+			'benevolat'          => array( $this, 'render_benevolat_block' ),
+			'contact'            => array( $this, 'render_contact_block' ),
+			'registration'       => array( $this, 'render_registration_block' ),
+			'event-registration' => array( $this, 'render_event_registration_block' ),
 		);
 
 		foreach ( $blocks as $slug => $render_callback ) {
@@ -189,7 +192,16 @@ class Manager {
 				return (string) get_post_meta( $post_id, '_dame_event_url', true );
 
 			case 'registration_url':
-				return (string) get_post_meta( $post_id, '_dame_registration_url', true );
+				$manual_url = (string) get_post_meta( $post_id, '_dame_registration_url', true );
+				if ( '' !== $manual_url ) {
+					return $manual_url;
+				}
+				$resolver = new EventResolver();
+				if ( $resolver->is_registration_open( $post_id ) ) {
+					$campaign = $resolver->get_linked_campaign( $post_id );
+					return is_array( $campaign ) ? (string) ( $campaign['public_url'] ?? '' ) : '';
+				}
+				return '';
 
 			case 'contact_name':
 				return (string) get_post_meta( $post_id, '_dame_contact_name', true );
@@ -202,16 +214,23 @@ class Manager {
 				return 'individuelle' === $comp ? __( 'Compétition Individuelle', 'dame' ) : __( 'Compétition par Équipe', 'dame' );
 
 			case 'benevolat_url':
+				$resolver = new EventResolver();
+				if ( ! $resolver->is_benevolat_visible( $post_id ) ) {
+					return '';
+				}
 				$b_id = (int) get_post_meta( $post_id, '_dame_linked_benevolat_id', true );
-				return ( $b_id > 0 && 'publish' === get_post_status( $b_id ) ) ? (string) get_permalink( $b_id ) : '';
+				return (string) get_permalink( $b_id );
 
 			case 'benevolat_title':
+				$resolver = new EventResolver();
+				if ( ! $resolver->is_benevolat_visible( $post_id ) ) {
+					return '';
+				}
 				$b_id = (int) get_post_meta( $post_id, '_dame_linked_benevolat_id', true );
-				return ( $b_id > 0 && 'publish' === get_post_status( $b_id ) ) ? (string) get_the_title( $b_id ) : '';
+				return (string) get_the_title( $b_id );
 
 			case 'has_benevolat':
-				$b_id = (int) get_post_meta( $post_id, '_dame_linked_benevolat_id', true );
-				return ( $b_id > 0 && 'publish' === get_post_status( $b_id ) ) ? '1' : '';
+				return ( new EventResolver() )->is_benevolat_visible( $post_id ) ? '1' : '';
 
 			default:
 				return (string) get_post_meta( $post_id, '_' . $key, true );
@@ -305,5 +324,15 @@ class Manager {
 	 */
 	public function render_registration_block( array $attributes ): string {
 		return ( new RegistrationShortcode() )->render( $attributes );
+	}
+
+	/**
+	 * Render callback for the Event Registration block.
+	 *
+	 * @param array<string, mixed> $attributes Block attributes.
+	 * @return string HTML rendered output.
+	 */
+	public function render_event_registration_block( array $attributes ): string {
+		return ( new EventRegistrationShortcode() )->render( $attributes );
 	}
 }

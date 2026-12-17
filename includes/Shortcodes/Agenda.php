@@ -314,15 +314,16 @@ class Agenda {
 				$color     = ( is_array( $term_meta ) && ! empty( $term_meta['color'] ) ) ? (string) $term_meta['color'] : '#ccc';
 				$status    = (string) get_post_status( $post_id );
 
-				$linked_b_id    = $dto->linked_benevolat_id;
-				$has_benevolat  = $linked_b_id && 'publish' === get_post_status( $linked_b_id );
-				$benevolat_url  = $has_benevolat ? (string) get_permalink( $linked_b_id ) : '';
+				$resolver      = new \DAME\Services\Agenda\EventResolver();
+				$linked_b_id   = $dto->linked_benevolat_id;
+				$has_benevolat = $resolver->is_benevolat_visible( $dto->id );
+				$benevolat_url = ( $has_benevolat && $linked_b_id ) ? (string) get_permalink( $linked_b_id ) : '';
 
 				$event_data = array(
 					'id'                  => $dto->id,
 					'title'               => $dto->title,
 					'status'              => $status,
-					'url'                 => get_permalink( $dto->id ),
+					'url'                 => $resolver->get_canonical_url( $dto->id ),
 					'start_date'          => $dto->start_date,
 					'start_time'          => $dto->start_time,
 					'end_date'            => $dto->end_date,
@@ -517,12 +518,14 @@ class Agenda {
 							<span class="month-abbr"><?php echo esc_html( mb_strtoupper( $month_abbr, 'UTF-8' ) ); ?></span>
 						</div>
 					</div>
+					<?php $canonical_url = ( new \DAME\Services\Agenda\EventResolver() )->get_canonical_url( $post_id ); ?>
 					<div class="dame-liste-agenda-details">
-						<h4 class="event-title"><a href="<?php the_permalink(); ?>"><?php echo esc_html( (string) get_post_field( 'post_title', $post_id ) ); ?></a></h4>
+						<h4 class="event-title"><a href="<?php echo esc_url( $canonical_url ); ?>"><?php echo esc_html( (string) get_post_field( 'post_title', $post_id ) ); ?></a></h4>
 						<p class="event-date"><?php echo $date_display; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped ?></p>
 						<?php
+						$resolver    = new \DAME\Services\Agenda\EventResolver();
 						$linked_b_id = (int) get_post_meta( $post_id, '_dame_linked_benevolat_id', true );
-						if ( $linked_b_id > 0 && 'publish' === get_post_status( $linked_b_id ) ) :
+						if ( $linked_b_id > 0 && $resolver->is_benevolat_visible( $post_id ) ) :
 							?>
 							<p class="event-benevolat-badge-container">
 								<a href="<?php echo esc_url( (string) get_permalink( $linked_b_id ) ); ?>" class="dame-agenda-benevolat-badge">
@@ -533,8 +536,7 @@ class Agenda {
 						<?php
 						$description = (string) get_post_meta( $post_id, '_dame_agenda_description', true );
 						if ( ! empty( $description ) ) :
-							$permalink             = (string) get_permalink( $post_id );
-							$truncated_description = $this->truncate_html_description( $description, $permalink );
+							$truncated_description = $this->truncate_html_description( $description, $canonical_url );
 							?>
 							<div class="event-description"><?php echo wp_kses_post( apply_filters( 'the_content', $truncated_description ) ); ?></div>
 						<?php endif; ?>

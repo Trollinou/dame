@@ -10,6 +10,9 @@ declare(strict_types=1);
 namespace DAME\CPT;
 
 use DateTime;
+use DAME\Services\Agenda\EventResolver;
+use WP_Post;
+use WP_Query;
 
 /**
  * Class Agenda
@@ -23,11 +26,66 @@ class Agenda {
 	public function init(): void {
 		add_action( 'init', array( $this, 'register' ), 0 );
 		add_action( 'save_post_dame_agenda', array( \DAME\Repositories\AgendaRepository::class, 'invalidate_agenda_cache' ) );
+		add_action( 'save_post_page', array( $this, 'invalidate_linked_page_cache' ) );
 		add_action( 'deleted_post', array( \DAME\Repositories\AgendaRepository::class, 'invalidate_agenda_cache' ) );
+		add_action( 'deleted_post', array( $this, 'invalidate_linked_page_cache' ) );
+		add_action( 'transition_post_status', array( $this, 'handle_linked_page_publish' ), 10, 3 );
 		add_filter( 'the_content', array( $this, 'display_event_details' ) );
 		add_filter( 'use_block_editor_for_post_type', array( $this, 'disable_block_editor' ), 10, 2 );
 		if ( is_admin() ) {
 			add_action( 'admin_init', array( $this, 'save_last_list_url' ) );
+		}
+	}
+
+	/**
+	 * Invalidates the landing page lookup cache when a page or agenda post is saved or deleted.
+	 *
+	 * @param int $post_id Post ID.
+	 */
+	public function invalidate_linked_page_cache( int $post_id ): void {
+		if ( $post_id <= 0 ) {
+			return;
+		}
+		wp_cache_delete( 'event_by_landing_page_' . $post_id, 'dame_agenda' );
+	}
+
+	/**
+	 * Automatically marks linked agenda events as ready for listing when a landing page is published.
+	 *
+	 * @param string  $new_status New post status.
+	 * @param string  $old_status Old post status.
+	 * @param WP_Post $post       Post object.
+	 */
+	public function handle_linked_page_publish( string $new_status, string $old_status, WP_Post $post ): void {
+		unset( $old_status );
+
+		if ( 'page' !== $post->post_type || 'publish' !== $new_status ) {
+			return;
+		}
+
+		$this->invalidate_linked_page_cache( (int) $post->ID );
+
+		$query = new WP_Query(
+			array(
+				'post_type'      => 'dame_agenda',
+				'post_status'    => array( 'publish', 'future', 'draft', 'pending', 'private' ),
+				'posts_per_page' => -1,
+				'fields'         => 'ids',
+				'no_found_rows'  => true,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key, WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Triggered only on page publication.
+				'meta_key'       => '_dame_linked_landing_page_id',
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+				'meta_value'     => (int) $post->ID,
+			)
+		);
+
+		if ( is_array( $query->posts ) ) {
+			foreach ( $query->posts as $agenda_id ) {
+				if ( is_numeric( $agenda_id ) ) {
+					update_post_meta( (int) $agenda_id, '_dame_event_ready_for_listing', true );
+					\DAME\Repositories\AgendaRepository::invalidate_agenda_cache( (int) $agenda_id );
+				}
+			}
 		}
 	}
 
@@ -273,11 +331,25 @@ class Agenda {
 				}
 			}
 
-			// Volunteering call (Appel à bénévoles).
-			$linked_benevolat_id = (int) get_post_meta( $post_id, '_dame_linked_benevolat_id', true );
-			if ( $linked_benevolat_id > 0 && 'publish' === get_post_status( $linked_benevolat_id ) ) {
-				$benevolat_url   = (string) get_permalink( $linked_benevolat_id );
-				$benevolat_title = get_the_title( $linked_benevolat_id );
+			$resolver = new EventResolver();
+
+			// HelloAsso ticketing button (auto-injected if linked and not already embedded in description).
+			$linked_campaign_id = (int) get_post_meta( $post_id, '_dame_linked_ha_campaign_id', true );
+			if ( $linked_campaign_id > 0 && ! has_shortcode( (string) $description, 'helloasso' ) ) {
+				$registration_html = $resolver->render_helloasso_registration( $post_id, 'button' );
+				if ( '' !== $registration_html ) {
+					$details_html .= '<div class="dame-event-detail-item dame-event-registration">';
+					$details_html .= '<h4>🎟 ' . esc_html__( 'Inscriptions', 'dame' ) . '</h4>';
+					$details_html .= $registration_html;
+					$details_html .= '</div>';
+				}
+			}
+
+			// Volunteering call (Appel à bénévoles — hidden automatically after J+1).
+			if ( $resolver->is_benevolat_visible( $post_id ) ) {
+				$linked_benevolat_id = (int) get_post_meta( $post_id, '_dame_linked_benevolat_id', true );
+				$benevolat_url       = (string) get_permalink( $linked_benevolat_id );
+				$benevolat_title     = get_the_title( $linked_benevolat_id );
 
 				$details_html .= '<div class="dame-event-detail-item dame-event-benevolat">';
 				$details_html .= '<h4>🤝 ' . esc_html__( 'Appel à bénévoles', 'dame' ) . '</h4>';

@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DAME\Metaboxes\Agenda;
 
+use DAME\Services\HelloAsso\Synchronizer;
 use WP_Post;
 
 /**
@@ -27,6 +28,7 @@ class Manager {
 		add_action( 'edit_form_top', array( $this, 'render_back_button' ) );
 		add_action( 'admin_post_dame_delete_series_from', array( $this, 'handle_delete_series_from' ) );
 		add_action( 'admin_post_dame_delete_entire_series', array( $this, 'handle_delete_entire_series' ) );
+		add_action( 'admin_post_dame_refresh_ha_campaigns', array( $this, 'handle_refresh_ha_campaigns' ) );
 		add_action( 'admin_notices', array( $this, 'display_admin_notices' ) );
 	}
 
@@ -45,6 +47,8 @@ class Manager {
 		if ( 'post.php' !== $hook && 'post-new.php' !== $hook ) {
 			return;
 		}
+
+		wp_enqueue_media();
 
 		wp_enqueue_script(
 			'dame-admin-agenda-manager',
@@ -100,6 +104,14 @@ class Manager {
 		remove_meta_box( 'postcustom', 'dame_agenda', 'normal' );
 
 		add_meta_box(
+			'dame_agenda_lifecycle_metabox',
+			__( 'Cycle de vie, Page vitrine & Médias', 'dame' ),
+			array( $this, 'render_lifecycle' ),
+			'dame_agenda',
+			'normal',
+			'high'
+		);
+		add_meta_box(
 			'dame_agenda_description_metabox',
 			__( 'Description', 'dame' ),
 			array( $this, 'render_description' ),
@@ -147,6 +159,15 @@ class Manager {
 			'normal',
 			'default'
 		);
+	}
+
+	/**
+	 * Renders the lifecycle, landing page & media metabox.
+	 *
+	 * @param WP_Post $post The post object.
+	 */
+	public function render_lifecycle( WP_Post $post ): void {
+		( new LifecycleMetabox() )->render( $post );
 	}
 
 	/**
@@ -210,8 +231,36 @@ class Manager {
 	 */
 	public function save( int $post_id ): void {
 		( new SaveHandler() )->save( $post_id );
+		( new LifecycleMetabox() )->save( $post_id );
 		( new TicketingMetabox() )->save( $post_id );
 		( new BenevolatMetabox() )->save( $post_id );
+	}
+
+	/**
+	 * Refreshes HelloAsso campaigns from the agenda event edit screen.
+	 */
+	public function handle_refresh_ha_campaigns(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Validated immediately below via check_admin_referer.
+		$event_id = isset( $_GET['event_id'] ) ? absint( $_GET['event_id'] ) : 0;
+		check_admin_referer( 'dame_refresh_ha_campaigns_' . $event_id );
+
+		if ( $event_id <= 0 || ! current_user_can( 'edit_post', $event_id ) ) {
+			wp_die( esc_html__( 'Permissions insuffisantes.', 'dame' ) );
+		}
+
+		$result  = ( new Synchronizer() )->sync_campaigns();
+		$user_id = get_current_user_id();
+		set_transient(
+			'dame_ha_sync_notice_' . $user_id,
+			array(
+				'type'    => ! empty( $result['success'] ) ? 'success' : 'error',
+				'message' => (string) ( $result['message'] ?? '' ),
+			),
+			60
+		);
+
+		wp_safe_redirect( admin_url( 'post.php?post=' . $event_id . '&action=edit' ) );
+		exit;
 	}
 
 	/**
@@ -229,9 +278,19 @@ class Manager {
 	}
 
 	/**
-	 * Display admin notices for series deletion.
+	 * Display admin notices for series deletion and HelloAsso sync.
 	 */
 	public function display_admin_notices(): void {
 		( new SeriesActions() )->display_admin_notices();
+
+		$user_id = get_current_user_id();
+		if ( $user_id > 0 ) {
+			$notice = get_transient( 'dame_ha_sync_notice_' . $user_id );
+			if ( is_array( $notice ) && ! empty( $notice['message'] ) ) {
+				delete_transient( 'dame_ha_sync_notice_' . $user_id );
+				$cls = ( 'error' === ( $notice['type'] ?? '' ) ) ? 'notice-error' : 'notice-success';
+				echo '<div class="notice ' . esc_attr( $cls ) . ' is-dismissible"><p>' . esc_html( (string) $notice['message'] ) . '</p></div>';
+			}
+		}
 	}
 }

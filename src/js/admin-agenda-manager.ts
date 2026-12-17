@@ -269,4 +269,164 @@ document.addEventListener('DOMContentLoaded', (): void => {
 			}
 		}
 	});
+
+	// --- Lifecycle Media Uploaders (Banner & Poster) ---
+	/* eslint-disable no-unused-vars */
+	interface AgendaWpMediaAttachment {
+		id: number;
+		url: string;
+		filename?: string;
+		type?: string;
+		sizes?: {
+			medium?: { url: string };
+		};
+	}
+
+	interface AgendaWpMediaFrame {
+		on: (event: string, callback: () => void) => void;
+		open: () => void;
+		state: () => {
+			get: (prop: string) => {
+				first: () => {
+					toJSON: () => AgendaWpMediaAttachment;
+				};
+			};
+		};
+	}
+
+	interface AgendaWpMediaGlobal {
+		media?: (options: {
+			title: string;
+			button: { text: string };
+			multiple: boolean;
+			library?: { type: string };
+		}) => AgendaWpMediaFrame;
+	}
+	/* eslint-enable no-unused-vars */
+
+	document
+		.querySelectorAll<HTMLElement>('.dame-media-uploader-wrapper')
+		.forEach((wrapper): void => {
+			const uploadBtn = wrapper.querySelector<HTMLButtonElement>(
+				'.dame-media-upload-btn'
+			);
+			const input =
+				wrapper.querySelector<HTMLInputElement>('.dame-media-input');
+
+			if (!uploadBtn || !input) {
+				return;
+			}
+
+			const removeBtn = wrapper.querySelector<HTMLButtonElement>(
+				'.dame-media-remove-btn'
+			);
+			const preview = wrapper.querySelector<HTMLElement>(
+				'.dame-media-preview'
+			);
+			const previewImg =
+				preview?.querySelector<HTMLImageElement>('img') || null;
+			const filenameWrap = wrapper.querySelector<HTMLElement>(
+				'.dame-media-filename'
+			);
+
+			uploadBtn.addEventListener('click', (e: MouseEvent): void => {
+				e.preventDefault();
+
+				const wpAny = (window as unknown as { wp?: AgendaWpMediaGlobal })
+					.wp;
+				if (!wpAny || typeof wpAny.media !== 'function') {
+					return;
+				}
+
+				const title =
+					uploadBtn.getAttribute('data-title') ||
+					'Sélectionner un média';
+				const libraryType = wrapper.dataset.libraryType || '';
+
+				const mediaOptions: {
+					title: string;
+					button: { text: string };
+					multiple: boolean;
+					library?: { type: string };
+				} = {
+					title,
+					button: { text: 'Utiliser ce média' },
+					multiple: false,
+				};
+
+				if (libraryType) {
+					mediaOptions.library = { type: libraryType };
+				}
+
+				const mediaFrame = wpAny.media(mediaOptions);
+
+				mediaFrame.on('select', (): void => {
+					const attachment = mediaFrame
+						.state()
+						.get('selection')
+						.first()
+						.toJSON();
+					if (!attachment || !attachment.id) {
+						return;
+					}
+
+					input.value = String(attachment.id);
+					const imgUrl =
+						attachment.type === 'image' || !attachment.type
+							? attachment.sizes?.medium?.url || attachment.url
+							: '';
+
+					if (preview) {
+						preview.style.display = 'block';
+					}
+					if (previewImg) {
+						if (imgUrl) {
+							previewImg.src = imgUrl;
+							previewImg.style.display = 'block';
+						} else {
+							previewImg.src = '';
+							previewImg.style.display = 'none';
+						}
+					}
+					if (filenameWrap) {
+						if (!imgUrl && attachment.url) {
+							const link = document.createElement('a');
+							link.href = attachment.url;
+							link.target = '_blank';
+							link.rel = 'noopener noreferrer';
+							link.textContent =
+								attachment.filename || attachment.url;
+							filenameWrap.replaceChildren(link);
+							filenameWrap.style.display = 'block';
+						} else {
+							filenameWrap.replaceChildren();
+							filenameWrap.style.display = 'none';
+						}
+					}
+					if (removeBtn) {
+						removeBtn.style.display = 'inline-block';
+					}
+				});
+
+				mediaFrame.open();
+			});
+
+			if (removeBtn) {
+				removeBtn.addEventListener('click', (e: MouseEvent): void => {
+					e.preventDefault();
+					input.value = '';
+					if (preview) {
+						preview.style.display = 'none';
+					}
+					if (previewImg) {
+						previewImg.src = '';
+					}
+					if (filenameWrap) {
+						filenameWrap.replaceChildren();
+						filenameWrap.style.display = 'none';
+					}
+					removeBtn.style.display = 'none';
+				});
+			}
+		});
 });

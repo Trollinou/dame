@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace DAME\Admin\Settings;
 
 use DAME\Admin\Settings\Tabs\Association;
+use DAME\Admin\Settings\Tabs\Agenda;
 use DAME\Admin\Settings\Tabs\Assignation;
 use DAME\Admin\Settings\Tabs\Saisons;
 use DAME\Admin\Settings\Tabs\Anniversaires;
@@ -28,7 +29,7 @@ class Main {
 	/**
 	 * Array of tab instances.
 	 *
-	 * @var array<string, Association|Assignation|Saisons|Benevolat|Anniversaires|Paiements|HelloAsso|Sauvegarde|Emails|Desinstallation>
+	 * @var array<string, Association|Agenda|Assignation|Saisons|Benevolat|Anniversaires|Paiements|HelloAsso|Sauvegarde|Emails|Desinstallation>
 	 */
 	private array $tabs = array();
 
@@ -38,6 +39,7 @@ class Main {
 	public function __construct() {
 		// Instantiate Tabs.
 		$this->tabs['association']     = new Association();
+		$this->tabs['agenda']          = new Agenda();
 		$this->tabs['assignation']     = new Assignation();
 		$this->tabs['saisons']         = new Saisons();
 		$this->tabs['benevolat']       = new Benevolat();
@@ -114,7 +116,7 @@ class Main {
 			</h2>
 
 			<?php
-			$custom_form_tabs = array( 'saisons', 'assignation' );
+			$custom_form_tabs = array( 'saisons', 'assignation', 'agenda' );
 			if ( ! in_array( $active_tab, $custom_form_tabs, true ) ) :
 				?>
 				<form action="options.php" method="post">

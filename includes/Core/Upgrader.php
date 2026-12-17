@@ -33,6 +33,10 @@ class Upgrader {
 		if ( version_compare( $current_version, \DAME_VERSION, '<' ) ) {
 			$this->perform_upgrade( $current_version, \DAME_VERSION );
 		}
+
+		if ( (int) get_option( 'dame_ha_campaigns_schema_v', 0 ) < 2 ) {
+			$this->upgrade_helloasso_campaigns_v5100();
+		}
 	}
 
 	/**
@@ -678,6 +682,10 @@ class Upgrader {
 			start_date datetime DEFAULT NULL,
 			end_date datetime DEFAULT NULL,
 			last_sync_at datetime DEFAULT NULL,
+			public_url varchar(512) DEFAULT NULL,
+			widget_button_url varchar(512) DEFAULT NULL,
+			widget_full_url varchar(512) DEFAULT NULL,
+			ha_state varchar(32) NOT NULL DEFAULT '',
 			created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY  (id),
 			UNIQUE KEY form_slug_type (form_slug, form_type),
@@ -726,5 +734,41 @@ class Upgrader {
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		dbDelta( $sql_campaigns );
 		dbDelta( $sql_items );
+		update_option( 'dame_ha_campaigns_schema_v', 2, false );
+	}
+
+	/**
+	 * Adds public URLs and HelloAsso state columns to the campaigns table.
+	 */
+	private function upgrade_helloasso_campaigns_v5100(): void {
+		global $wpdb;
+		$charset_collate = $wpdb->get_charset_collate();
+		$campaigns_table = $wpdb->prefix . 'dame_ha_campaigns';
+
+		$sql_campaigns = "CREATE TABLE $campaigns_table (
+			id bigint(20) NOT NULL AUTO_INCREMENT,
+			form_slug varchar(191) NOT NULL,
+			form_type varchar(50) NOT NULL,
+			title varchar(255) NOT NULL,
+			campaign_category varchar(32) NOT NULL DEFAULT 'other',
+			linked_agenda_id bigint(20) DEFAULT NULL,
+			linked_season_id bigint(20) DEFAULT NULL,
+			start_date datetime DEFAULT NULL,
+			end_date datetime DEFAULT NULL,
+			last_sync_at datetime DEFAULT NULL,
+			public_url varchar(512) DEFAULT NULL,
+			widget_button_url varchar(512) DEFAULT NULL,
+			widget_full_url varchar(512) DEFAULT NULL,
+			ha_state varchar(32) NOT NULL DEFAULT '',
+			created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			PRIMARY KEY  (id),
+			UNIQUE KEY form_slug_type (form_slug, form_type),
+			INDEX category_idx (campaign_category),
+			INDEX linked_agenda_idx (linked_agenda_id)
+		) $charset_collate;";
+
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		dbDelta( $sql_campaigns );
+		update_option( 'dame_ha_campaigns_schema_v', 2, false );
 	}
 }

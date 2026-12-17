@@ -117,13 +117,17 @@ class TicketingRepository {
 			'start_date'        => isset( $data['start_date'] ) ? sanitize_text_field( (string) $data['start_date'] ) : null,
 			'end_date'          => isset( $data['end_date'] ) ? sanitize_text_field( (string) $data['end_date'] ) : null,
 			'last_sync_at'      => current_time( 'mysql' ),
+			'public_url'        => ! empty( $data['public_url'] ) ? esc_url_raw( (string) $data['public_url'] ) : null,
+			'widget_button_url' => ! empty( $data['widget_button_url'] ) ? esc_url_raw( (string) $data['widget_button_url'] ) : null,
+			'widget_full_url'   => ! empty( $data['widget_full_url'] ) ? esc_url_raw( (string) $data['widget_full_url'] ) : null,
+			'ha_state'          => isset( $data['ha_state'] ) ? sanitize_text_field( (string) $data['ha_state'] ) : '',
 		);
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery
 		$inserted = $this->db->insert(
 			$table,
 			$insert_data,
-			array( '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%s', '%s' )
+			array( '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s' )
 		);
 
 		if ( false === $inserted ) {
@@ -178,6 +182,22 @@ class TicketingRepository {
 		if ( isset( $data['last_sync_at'] ) ) {
 			$clean_data['last_sync_at'] = sanitize_text_field( (string) $data['last_sync_at'] );
 			$formats[]                  = '%s';
+		}
+		if ( array_key_exists( 'public_url', $data ) ) {
+			$clean_data['public_url'] = ! empty( $data['public_url'] ) ? esc_url_raw( (string) $data['public_url'] ) : null;
+			$formats[]                = '%s';
+		}
+		if ( array_key_exists( 'widget_button_url', $data ) ) {
+			$clean_data['widget_button_url'] = ! empty( $data['widget_button_url'] ) ? esc_url_raw( (string) $data['widget_button_url'] ) : null;
+			$formats[]                       = '%s';
+		}
+		if ( array_key_exists( 'widget_full_url', $data ) ) {
+			$clean_data['widget_full_url'] = ! empty( $data['widget_full_url'] ) ? esc_url_raw( (string) $data['widget_full_url'] ) : null;
+			$formats[]                     = '%s';
+		}
+		if ( isset( $data['ha_state'] ) ) {
+			$clean_data['ha_state'] = sanitize_text_field( (string) $data['ha_state'] );
+			$formats[]              = '%s';
 		}
 
 		if ( empty( $clean_data ) ) {

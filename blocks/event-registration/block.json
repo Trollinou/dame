@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "dame/event-registration",
+  "version": "5.9.0",
+  "title": "Inscription Événement DAME",
+  "category": "dame",
+  "icon": "tickets-alt",
+  "description": "Affiche automatiquement le widget ou bouton d'inscription HelloAsso de l'événement associé.",
+  "keywords": [
+    "inscription",
+    "helloasso",
+    "billetterie",
+    "tournoi",
+    "dame"
+  ],
+  "attributes": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "widget",
+        "button"
+      ],
+      "default": "widget"
+    },
+    "eventId": {
+      "type": "string",
+      "default": "auto"
+    }
+  },
+  "supports": {
+    "html": false,
+    "align": [
+      "wide",
+      "full"
+    ]
+  },
+  "textdomain": "dame",
+  "style": "dame-public-styles"
+}
