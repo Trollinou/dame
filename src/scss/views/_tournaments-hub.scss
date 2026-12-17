@@ -1,0 +1,118 @@
+.dame-tournaments-hub {
+	display: flex;
+	flex-direction: column;
+	gap: 2.5rem;
+
+	&__header {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: center;
+		gap: 1rem;
+		margin-bottom: 1rem;
+	}
+
+	&__heading {
+		margin: 0 0 1rem;
+		color: var(--theme-palette-color-3, #1e293b);
+	}
+
+	&__header &__heading {
+		margin-bottom: 0;
+	}
+
+	&__grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+		gap: 1.5rem;
+	}
+
+	&__card {
+		display: flex;
+		flex-direction: column;
+		border: 1px solid var(--theme-palette-color-6, #e2e8f0);
+		border-radius: 10px;
+		overflow: hidden;
+		background-color: var(--theme-palette-color-8, #ffffff);
+		content-visibility: auto;
+		contain-intrinsic-size: 360px;
+
+		&--past {
+			opacity: 0.94;
+		}
+	}
+
+	&__media {
+		display: block;
+		aspect-ratio: 16 / 9;
+		overflow: hidden;
+		background-color: var(--theme-palette-color-7, #f8fafc);
+
+		img {
+			width: 100%;
+			height: 100%;
+			object-fit: cover;
+			display: block;
+		}
+	}
+
+	&__body {
+		display: flex;
+		flex-direction: column;
+		flex: 1;
+		gap: 0.65rem;
+		padding: 1rem 1.15rem 1.15rem;
+	}
+
+	&__badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.45rem;
+	}
+
+	&__badge {
+		display: inline-block;
+		align-self: flex-start;
+		padding: 2px 8px;
+		border-radius: 999px;
+		font-size: 0.78rem;
+		font-weight: 600;
+		background-color: var(--theme-palette-color-7, #f1f5f9);
+		color: var(--theme-palette-color-3, #1e293b);
+
+		&--photos {
+			background-color: #e0f2fe;
+			color: #0369a1;
+		}
+	}
+
+	&__title {
+		margin: 0;
+		font-size: 1.1rem;
+		line-height: 1.35;
+
+		a {
+			color: var(--theme-palette-color-3, #1e293b);
+			text-decoration: none;
+
+			&:hover,
+			&:focus-visible {
+				text-decoration: underline;
+			}
+		}
+	}
+
+	&__meta {
+		margin: 0;
+		font-size: 0.9rem;
+		color: var(--theme-palette-color-4, #475569);
+	}
+
+	&__actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.6rem;
+		margin-top: auto;
+		padding-top: 0.4rem;
+	}
+}

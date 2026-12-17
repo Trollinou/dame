@@ -12,6 +12,8 @@ namespace DAME\API\REST;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
+use DAME\Services\Agenda\DynamicMenuService;
+use DAME\Services\Agenda\FeaturedEventService;
 use DAME\Services\Data_Provider;
 use DAME\Services\Season_Service;
 
@@ -116,12 +118,32 @@ class Data_Endpoints {
 
 		register_rest_route(
 			$this->namespace,
+			'/featured-events',
+			array(
+				array(
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => array( $this, 'get_featured_events' ),
+					'permission_callback' => '__return_true',
+				),
+			)
+		);
+
+		register_rest_route(
+			$this->namespace,
 			'/pwa-menu',
 			array(
 				array(
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'get_pwa_menu' ),
 					'permission_callback' => '__return_true',
+					'args'                => array(
+						'include_agenda_items' => array(
+							'type'              => 'boolean',
+							'default'           => false,
+							'sanitize_callback' => 'rest_sanitize_boolean',
+							'validate_callback' => 'rest_validate_request_arg',
+						),
+					),
 				),
 			)
 		);
@@ -169,31 +191,69 @@ class Data_Endpoints {
 	}
 
 	/**
-	 * Retrieves the PWA menu items.
+	 * Retrieves homepage featured events for the website and PWA.
 	 *
 	 * @return WP_REST_Response
 	 */
-	public function get_pwa_menu(): WP_REST_Response {
-		$menu_items = wp_get_nav_menu_items( 'Menu_PWA' );
-
-		if ( ! $menu_items || is_wp_error( $menu_items ) ) {
-			return rest_ensure_response( array() );
-		}
-
-		$data = array_map(
-			function ( $item ) {
-				return array(
-					'id'         => (int) $item->ID,
-					'object_id'  => (int) $item->object_id,
-					'parent'     => (int) $item->menu_item_parent,
-					'title'      => (string) $item->title,
-					'menu_order' => (int) $item->menu_order,
-				);
-			},
-			$menu_items
+	public function get_featured_events(): WP_REST_Response {
+		$service = new FeaturedEventService();
+		$dtos    = $service->get_featured_events();
+		$items   = array_map(
+			static fn( \DAME\DTO\FeaturedEventDTO $dto ): array => $dto->to_array(),
+			$dtos
 		);
 
-		return rest_ensure_response( $data );
+		return rest_ensure_response(
+			array(
+				'items'        => $items,
+				'generated_at' => current_datetime()->format( \DateTimeInterface::ATOM ),
+			)
+		);
+	}
+
+	/**
+	 * Retrieves the PWA menu items merged with active dynamic agenda events.
+	 *
+	 * @param WP_REST_Request $request Request object.
+	 * @return WP_REST_Response
+	 */
+	public function get_pwa_menu( WP_REST_Request $request ): WP_REST_Response {
+		$include_agenda_items = (bool) $request->get_param( 'include_agenda_items' );
+		$menu_items           = wp_get_nav_menu_items( 'Menu_PWA' );
+
+		$data = array();
+		if ( is_array( $menu_items ) ) {
+			$data = array_map(
+				static function ( $item ): array {
+					$object_id = (int) $item->object_id;
+					$modified  = $object_id > 0 ? (string) get_post_modified_time( 'c', false, $object_id ) : '';
+					return array(
+						'id'          => (int) $item->ID,
+						'object_id'   => $object_id,
+						'parent'      => (int) $item->menu_item_parent,
+						'title'       => (string) $item->title,
+						'menu_order'  => (int) $item->menu_order,
+						'modified'    => $modified,
+						'object_type' => 'page',
+						'is_dynamic'  => false,
+					);
+				},
+				$menu_items
+			);
+		}
+
+		$menu_service  = new DynamicMenuService();
+		$settings      = $menu_service->get_settings();
+		$active_events = $menu_service->get_active_menu_events();
+
+		$merged = DynamicMenuService::merge_pwa_menu_items(
+			$data,
+			$active_events,
+			$settings['pwa_parent_menu_item_id'],
+			$include_agenda_items
+		);
+
+		return rest_ensure_response( $merged );
 	}
 
 	/**

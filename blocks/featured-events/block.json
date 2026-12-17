@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "dame/featured-events",
+  "version": "5.9.0",
+  "title": "Bannières Événements à la Une",
+  "category": "dame",
+  "icon": "slides",
+  "description": "Affiche automatiquement la ou les bannières des événements mis en avant en accueil.",
+  "keywords": [
+    "bannière",
+    "carrousel",
+    "événements",
+    "accueil",
+    "dame"
+  ],
+  "supports": {
+    "html": false,
+    "interactivity": true,
+    "align": [
+      "wide",
+      "full"
+    ]
+  },
+  "textdomain": "dame",
+  "style": "dame-public-styles",
+  "viewScriptModule": "dame/featured-events"
+}

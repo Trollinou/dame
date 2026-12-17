@@ -15,7 +15,9 @@ use DAME\Shortcodes\Newsletter as NewsletterShortcode;
 use DAME\Shortcodes\Benevolat as BenevolatShortcode;
 use DAME\Shortcodes\Contact as ContactShortcode;
 use DAME\Shortcodes\EventRegistration as EventRegistrationShortcode;
+use DAME\Shortcodes\FeaturedEvents as FeaturedEventsShortcode;
 use DAME\Shortcodes\RegistrationForm as RegistrationShortcode;
+use DAME\Shortcodes\TournamentsHub as TournamentsHubShortcode;
 use DAME\Services\Agenda\EventResolver;
 
 /**
@@ -96,6 +98,8 @@ class Manager {
 			'contact'            => array( $this, 'render_contact_block' ),
 			'registration'       => array( $this, 'render_registration_block' ),
 			'event-registration' => array( $this, 'render_event_registration_block' ),
+			'featured-events'    => array( $this, 'render_featured_events_block' ),
+			'tournaments-hub'    => array( $this, 'render_tournaments_hub_block' ),
 		);
 
 		foreach ( $blocks as $slug => $render_callback ) {
@@ -334,5 +338,25 @@ class Manager {
 	 */
 	public function render_event_registration_block( array $attributes ): string {
 		return ( new EventRegistrationShortcode() )->render( $attributes );
+	}
+
+	/**
+	 * Render callback for the Featured Events block.
+	 *
+	 * @param array<string, mixed> $attributes Block attributes.
+	 * @return string HTML rendered output.
+	 */
+	public function render_featured_events_block( array $attributes ): string {
+		return ( new FeaturedEventsShortcode() )->render( $attributes );
+	}
+
+	/**
+	 * Render callback for the Tournaments Hub block.
+	 *
+	 * @param array<string, mixed> $attributes Block attributes.
+	 * @return string HTML rendered output.
+	 */
+	public function render_tournaments_hub_block( array $attributes ): string {
+		return ( new TournamentsHubShortcode() )->render( $attributes );
 	}
 }

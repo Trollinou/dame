@@ -144,6 +144,13 @@ class Assets {
 				array( '@wordpress/interactivity' ),
 				\DAME_VERSION
 			);
+
+			wp_register_script_module(
+				'dame/featured-events',
+				\DAME_PLUGIN_URL . 'assets/js/modules/featured-events.js',
+				array( '@wordpress/interactivity' ),
+				\DAME_VERSION
+			);
 		}
 	}
 

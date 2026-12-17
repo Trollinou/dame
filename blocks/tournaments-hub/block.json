@@ -1,0 +1,26 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "dame/tournaments-hub",
+  "version": "5.9.0",
+  "title": "Hub Stages & Tournois DAME",
+  "category": "dame",
+  "icon": "awards",
+  "description": "Liste dynamiquement les stages, tournois et festivals à venir ainsi que les éditions passées et bilans.",
+  "keywords": [
+    "tournois",
+    "stages",
+    "festival",
+    "bilans",
+    "dame"
+  ],
+  "supports": {
+    "html": false,
+    "align": [
+      "wide",
+      "full"
+    ]
+  },
+  "textdomain": "dame",
+  "style": "dame-public-styles"
+}

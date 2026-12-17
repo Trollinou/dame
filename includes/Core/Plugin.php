@@ -40,6 +40,8 @@ use DAME\Services\ICalFeed as ICalFeedService;
 use DAME\Services\Backup;
 use DAME\Services\Birthday;
 use DAME\Services\Newsletter as NewsletterService;
+use DAME\Services\Agenda\DynamicMenuService;
+use DAME\Services\Agenda\FeaturedEventService;
 use DAME\Services\Membership_Role_Sync;
 use DAME\Services\Offline_Season_Contract;
 use DAME\Shortcodes\RegistrationForm;
@@ -47,7 +49,9 @@ use DAME\Shortcodes\Agenda as AgendaShortcode;
 use DAME\Shortcodes\Benevolat as BenevolatShortcode;
 use DAME\Shortcodes\Contact as ContactShortcode;
 use DAME\Shortcodes\EventRegistration as EventRegistrationShortcode;
+use DAME\Shortcodes\FeaturedEvents as FeaturedEventsShortcode;
 use DAME\Shortcodes\Newsletter as NewsletterShortcode;
+use DAME\Shortcodes\TournamentsHub as TournamentsHubShortcode;
 use DAME\Admin\Assets;
 use DAME\Admin\Pages\ViewAdherent;
 use DAME\Admin\Settings\Main as SettingsMain;
@@ -178,6 +182,12 @@ class Plugin {
 		$offline_season_contract = new Offline_Season_Contract();
 		$offline_season_contract->init();
 
+		$featured_event_service = new FeaturedEventService();
+		$featured_event_service->init();
+
+		$dynamic_menu_service = new DynamicMenuService();
+		$dynamic_menu_service->init();
+
 		$cron_manager = new Cron();
 		$cron_manager->init();
 
@@ -199,6 +209,12 @@ class Plugin {
 
 		$event_registration_shortcode = new EventRegistrationShortcode();
 		$event_registration_shortcode->init();
+
+		$featured_events_shortcode = new FeaturedEventsShortcode();
+		$featured_events_shortcode->init();
+
+		$tournaments_hub_shortcode = new TournamentsHubShortcode();
+		$tournaments_hub_shortcode->init();
 
 		// Initialize Taxonomies (MUST BE GLOBAL, NOT INSIDE is_admin).
 		$season_taxonomy = new Season();

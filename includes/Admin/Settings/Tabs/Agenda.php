@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace DAME\Admin\Settings\Tabs;
 
+use DAME\Services\Agenda\DynamicMenuService;
 use DAME\Services\Agenda\EventProfileService;
 
 /**
@@ -25,12 +26,24 @@ class Agenda {
 	private EventProfileService $profile_service;
 
 	/**
+	 * Dynamic menu service.
+	 *
+	 * @var DynamicMenuService
+	 */
+	private DynamicMenuService $menu_service;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param EventProfileService|null $profile_service Optional profile service.
+	 * @param DynamicMenuService|null  $menu_service    Optional dynamic menu service.
 	 */
-	public function __construct( ?EventProfileService $profile_service = null ) {
+	public function __construct(
+		?EventProfileService $profile_service = null,
+		?DynamicMenuService $menu_service = null
+	) {
 		$this->profile_service = $profile_service ?? new EventProfileService();
+		$this->menu_service    = $menu_service ?? new DynamicMenuService( $this->profile_service );
 	}
 
 	/**
@@ -55,6 +68,17 @@ class Agenda {
 				'default'           => array(),
 				'show_in_rest'      => false,
 				'autoload'          => false,
+			)
+		);
+
+		register_setting(
+			'dame_agenda_profiles_group',
+			DynamicMenuService::OPTION_NAME,
+			array(
+				'type'         => 'array',
+				'default'      => array(),
+				'show_in_rest' => false,
+				'autoload'     => false,
 			)
 		);
 
@@ -133,6 +157,13 @@ class Agenda {
 		}
 
 		$this->profile_service->save_profiles( $raw_profiles );
+
+		$raw_menu_settings = array(
+			'wp_parent_menu_item_id'  => isset( $_POST['dame_wp_parent_menu_item_id'] ) ? absint( $_POST['dame_wp_parent_menu_item_id'] ) : 0,
+			'pwa_parent_menu_item_id' => isset( $_POST['dame_pwa_parent_menu_item_id'] ) ? absint( $_POST['dame_pwa_parent_menu_item_id'] ) : 0,
+		);
+		$this->menu_service->save_settings( $raw_menu_settings );
+
 		wp_safe_redirect( add_query_arg( 'dame_agenda_notice', 'saved', $redirect_url ) );
 		exit;
 	}
@@ -168,6 +199,9 @@ class Agenda {
 		$profiles         = $this->profile_service->get_profiles();
 		$step_definitions = EventProfileService::get_step_definitions();
 		$core_slugs       = array( 'standard', 'stage', 'tournoi_interne', 'tournoi_open', 'festival' );
+		$menu_settings    = $this->menu_service->get_settings();
+		$nav_menus        = wp_get_nav_menus();
+		$pwa_menu_items   = wp_get_nav_menu_items( 'Menu_PWA' );
 		?>
 		<form method="post" action="">
 			<?php wp_nonce_field( 'dame_agenda_profiles_action', 'dame_agenda_profiles_nonce' ); ?>
@@ -330,6 +364,60 @@ class Agenda {
 						<th scope="row"><label for="dame_new_profile_label"><?php esc_html_e( 'Libellé affiché', 'dame' ); ?></label></th>
 						<td>
 							<input type="text" id="dame_new_profile_label" name="dame_new_profile_label" class="regular-text" placeholder="ex: Simultanée / Animation" />
+						</td>
+					</tr>
+				</tbody>
+			</table>
+
+			<h2 style="margin-top: 28px;"><?php esc_html_e( 'Menus dynamiques (WordPress & PWA)', 'dame' ); ?></h2>
+			<p class="description">
+				<?php esc_html_e( 'Sélectionnez les éléments de menu parents dans lesquels les événements prêts et actifs seront injectés automatiquement (avec extinction à J+1).', 'dame' ); ?>
+			</p>
+			<table class="form-table" role="presentation">
+				<tbody>
+					<tr>
+						<th scope="row"><label for="dame_wp_parent_menu_item_id"><?php esc_html_e( 'Élément parent dans le menu WordPress', 'dame' ); ?></label></th>
+						<td>
+							<select id="dame_wp_parent_menu_item_id" name="dame_wp_parent_menu_item_id" class="regular-text">
+								<option value="0"><?php esc_html_e( '— Désactivé —', 'dame' ); ?></option>
+								<?php if ( is_array( $nav_menus ) ) : ?>
+									<?php foreach ( $nav_menus as $menu_obj ) : ?>
+										<?php
+										if ( 'Menu_PWA' === $menu_obj->name ) {
+											continue;
+										}
+										$items = wp_get_nav_menu_items( $menu_obj->term_id );
+										if ( ! is_array( $items ) || empty( $items ) ) {
+											continue;
+										}
+										?>
+										<optgroup label="<?php echo esc_attr( $menu_obj->name ); ?>">
+											<?php foreach ( $items as $menu_item ) : ?>
+												<option value="<?php echo esc_attr( (string) $menu_item->ID ); ?>" <?php selected( $menu_settings['wp_parent_menu_item_id'], (int) $menu_item->ID ); ?>>
+													<?php echo esc_html( (string) $menu_item->title ); ?>
+												</option>
+											<?php endforeach; ?>
+										</optgroup>
+									<?php endforeach; ?>
+								<?php endif; ?>
+							</select>
+							<p class="description"><?php esc_html_e( 'Ex. « Événements et Compétitions » ou le sous-élément « Stages et Tournois ».', 'dame' ); ?></p>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><label for="dame_pwa_parent_menu_item_id"><?php esc_html_e( 'Élément parent dans Menu_PWA', 'dame' ); ?></label></th>
+						<td>
+							<select id="dame_pwa_parent_menu_item_id" name="dame_pwa_parent_menu_item_id" class="regular-text">
+								<option value="0"><?php esc_html_e( '— Racine de Menu_PWA (premier niveau) —', 'dame' ); ?></option>
+								<?php if ( is_array( $pwa_menu_items ) ) : ?>
+									<?php foreach ( $pwa_menu_items as $pwa_item ) : ?>
+										<option value="<?php echo esc_attr( (string) $pwa_item->ID ); ?>" <?php selected( $menu_settings['pwa_parent_menu_item_id'], (int) $pwa_item->ID ); ?>>
+											<?php echo esc_html( (string) $pwa_item->title ); ?>
+										</option>
+									<?php endforeach; ?>
+								<?php endif; ?>
+							</select>
+							<p class="description"><?php esc_html_e( 'Laisser sur « Racine » pour afficher chaque événement actif comme carte de premier niveau dans l\'onglet Tournois de la PWA.', 'dame' ); ?></p>
 						</td>
 					</tr>
 				</tbody>
